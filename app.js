@@ -1,4 +1,4 @@
-window.__BUILD__ = "09e6fc284fbe";
+window.__BUILD__ = "ad42d1b3d279";
 (function () {
 "use strict";
 const __defs = {}; const __cache = {};
@@ -189,7 +189,7 @@ __defs["app/config.mjs"] = function (__exports) {
 const injected = globalThis.__DSB_CONFIG__;
 const CONFIG = Object.freeze({
   env: 'test',                                              // 'test' is the only environment this package can build (production is not authorised)
-  version: '0.5.1',
+  version: '0.6.1',
   appName: 'DS Beef accounts app',
   shortName: 'DS Beef TEST',
   banner: 'TEST - NOT FOR LIVE BUSINESS',
@@ -3817,16 +3817,18 @@ function describe(E, t) {
 const linesBack = (items) => (items || []).map((x) => ({ category: x.category || 'beef', cut: x.cut || x.description || '', kg: x.grams ? g3(x.grams) : '', rate: x.rate ? c2(x.rate) : '', amount: x.grams ? '' : c2(x.net), ...(x.carcass === 'half' ? { carcass: 'half', offals: x.offals } : {}) }));
 
 // The values the form for this entry would have had, so the owner corrects what was typed rather than starting again.
+// Where a payment was applied: what the owner chose, or else the first item it was applied to, so that correcting the payment keeps it there.
+const firstTarget = (i) => i.apply_to || ((i.allocations || [])[0] ? ((i.allocations[0].sale || i.allocations[0].purchase || i.allocations[0].invoice) || '') : '');
 function valuesOf(E, t) {
   const i = t.input || {}; const d = t.detail || {}; const date = i.date || t.date; const r = t.rule;
   const form = formFor(t); if (!form || form === 'closing') return null; let v;
   if (r === 'R01') v = { date, cash: c2(i.amount) }; else if (r === 'R02') v = { date, juice: c2(i.amount) }; else if (r === 'R03') v = { date, amount: c2(i.amount), ref: i.ref || '' };
   else if (r === 'R04' || r === 'R16' || r === 'R08') v = { date, customer: i.customer, lines: linesBack(d.items), ...(r === 'R08' ? { delivery: 'stock' } : {}) };
-  else if (r === 'R05') v = { date, customer: i.customer, amount: c2(i.amount), method: i.method, cheque_ref: i.cheque_ref || '' };
+  else if (r === 'R05') v = { date, customer: i.customer, amount: c2(i.amount), method: i.method, cheque_ref: i.cheque_ref || '', apply_to: firstTarget(i) };
   else if (r === 'R06') v = { date, customer: i.customer, against: i.against, amount: c2(((i.lines || [])[0] || {}).amount), reason: i.reason || '' };
   else if (r === 'R10' || r === 'R17') v = { date, supplier: i.supplier, lines: linesBack(d.items), paid_method: i.paid ? i.paid.method : '', ...(i.invoice_number ? { invoice_number: i.invoice_number } : {}) };
   else if (r === 'R13') v = { date, supplier: i.supplier, amount: c2(i.amount), ref: i.ref || '', against: i.against || '', ...(i.item ? { item: i.item } : {}), ...(i.kg ? { kg: i.kg } : {}) };
-  else if (r === 'R14') v = { date, supplier: i.supplier, amount: c2(i.amount), method: i.method };
+  else if (r === 'R14') v = { date, supplier: i.supplier, amount: c2(i.amount), method: i.method, apply_to: firstTarget(i) };
   else if (r === 'R15') v = { date, amount: i.amount !== undefined ? c2(i.amount) : '' };
   else if (r === 'R50') v = { date, sales: i.sales || [], purchases: i.purchases || [] };
   else if (r === 'R18' || r === 'R19' || r === 'R45') v = { date, amount: c2(i.amount) };
@@ -3908,18 +3910,19 @@ const FORMS = {
     anyOf: ['cash', 'juice', 'cheque'], steps: (v, c) => c.ops.takingsSteps(v) },
   credit_sale: { title: 'Credit sale', group: 'Sales', help: 'Meat sold on account to a named customer.', fields: [date(), f('customer', 'Customer', 'customer'), f('delivery', 'Delivery status', 'choice', { required: false, options: [{ value: '', label: 'Delivered' }, { value: 'stock', label: 'On Stock (Dry Aged)' }], when: (v, ops) => ops.holdsStock(v.customer) }), lines('sale')],
     build: (v, c) => [{ rule: v.delivery === 'stock' && c.ops.holdsStock(v.customer) ? 'R08' : (c.ops.isDadai(v.customer) ? 'R16' : 'R04'), input: { date: v.date, customer: v.customer, lines: lineInputs(v) } }] },
-  customer_payment: { title: 'Customer payment', group: 'Sales', help: 'Money received from a customer. It is applied to the oldest unpaid sales first.', fields: [date(), f('customer', 'Customer', 'customer'), f('amount', 'Amount received', 'money'), f('method', 'Received by', 'choice', { options: METHODS.receive, default: 'bank' }), f('cheque_ref', 'Cheque number', 'text', { required: false, showIf: 'method=cheque' })],
-    build: (v, c) => [{ rule: 'R05', input: { date: v.date, customer: v.customer, amount: cents(v.amount), method: v.method, ...(v.cheque_ref ? { cheque_ref: v.cheque_ref } : {}), allocations: c.ops.allocateOldest(v.customer, cents(v.amount), 'customer') } }] },
+  customer_payment: { title: 'Customer payment', group: 'Sales', help: 'Money received from a customer. It is applied to the oldest unpaid item first, starting with any balance brought forward. You can choose a particular sale instead.', fields: [date(), f('customer', 'Customer', 'customer'), f('amount', 'Amount received', 'money'), f('method', 'Received by', 'choice', { options: METHODS.receive, default: 'bank' }), f('cheque_ref', 'Cheque number', 'text', { required: false, showIf: 'method=cheque' }), f('apply_to', 'Apply to', 'apply_to', { required: false, of: 'customer' })],
+    build: (v, c) => [{ rule: 'R05', input: { date: v.date, customer: v.customer, amount: cents(v.amount), method: v.method, ...(v.cheque_ref ? { cheque_ref: v.cheque_ref } : {}), ...(v.apply_to ? { apply_to: v.apply_to } : {}), allocations: c.ops.allocateOldest(v.customer, cents(v.amount), 'customer', v.apply_to || null) } }] },
   customer_credit_note: { title: 'Credit note to a customer', group: 'Sales', help: 'A return or an allowance on an earlier sale.', fields: [date(), f('customer', 'Customer', 'customer'), f('against', 'Which sale', 'open_item', { of: 'customer' }), f('amount', 'Credit amount', 'money'), f('reason', 'Reason', 'text')],
     build: (v) => [{ rule: 'R06', input: { date: v.date, customer: v.customer, against: v.against, lines: [{ amount: cents(v.amount) }], reason: v.reason } }] },
   purchase: { title: 'Purchase from a supplier', group: 'Purchases', help: 'Meat delivered by a supplier. Paying now is optional; an unpaid purchase stays owed.', fields: [date('Delivery date'), f('supplier', 'Supplier', 'supplier'), lines('purchase'), f('invoice_number', 'Invoice or reference number (optional)', 'text', { required: false }), f('paid_method', 'Paid now by', 'choice', { required: false, options: [{ value: '', label: 'Not paid yet' }, ...METHODS.pay] })],
     build: (v, c) => [{ rule: c.ops.isDadaiSupplier(v.supplier) ? 'R17' : 'R10', input: { date: v.date, supplier: v.supplier, lines: lineInputs(v, { purchase: true }), ...(has(v.invoice_number) ? { invoice_number: String(v.invoice_number).trim() } : {}), ...(v.paid_method ? { paid: { method: v.paid_method } } : {}) } }] },
-  offals_owed: { title: 'Offals owed (credit note)', group: 'Purchases', help: 'Offals the supplier owes you for a half carcass delivered without them. It is a credit from the supplier, shown apart from the purchases.', fields: [date(), f('supplier', 'Supplier', 'supplier'), f('item', 'Item', 'text', { required: false }), f('kg', 'Weight in kg (optional)', 'kg', { required: false }), f('amount', 'Value owed', 'money'), f('ref', 'Reference (optional)', 'text', { required: false })],
+  offals_owed: { title: 'Offals Owed (Credit Note)', group: 'Purchases', help: 'The supplier\'s credit note for offals owed on a half carcass. If the offals were already deducted when the carcass was entered, choose that carcass: the credit note only confirms it and nothing is deducted a second time.', fields: [date(), f('supplier', 'Supplier', 'supplier'), f('entitlement', 'Which carcass', 'offals_entitlement', { required: false }), f('amount', 'Value on the credit note', 'money'), f('ref', 'Credit note number (optional)', 'text', { required: false }), f('item', 'Item', 'text', { required: false }), f('kg', 'Weight in kg (optional)', 'kg', { required: false })],
+    special: (ops, v, o) => ops.offalsCreditNote(v, o),
     build: (v) => [{ rule: 'R13', input: { date: v.date, supplier: v.supplier, amount: cents(v.amount), ref: has(v.ref) ? String(v.ref).trim() : `Offals owed ${v.date}`, kind: 'offals_owed', ...(has(v.item) ? { item: String(v.item).trim() } : {}), ...(has(v.kg) ? { kg: String(v.kg).trim() } : {}) } }] },
   cheque_sale: { title: 'Cheque / Bank Transfer', group: 'Takings', help: 'A customer paid for a sale by cheque or bank transfer.', fields: [date(), f('amount', 'Amount', 'money'), f('ref', 'Cheque or transfer reference (optional)', 'text', { required: false })],
     build: (v) => [{ rule: 'R03', input: { date: v.date, amount: cents(v.amount), ...(has(v.ref) ? { ref: String(v.ref).trim() } : {}) } }] },
-  supplier_payment: { title: 'Pay a supplier', group: 'Purchases', help: 'A payment to a supplier. It is applied to the oldest unpaid purchases or invoices first.', fields: [date(), f('supplier', 'Supplier', 'supplier'), f('amount', 'Amount paid', 'money'), f('method', 'Paid from', 'choice', { options: METHODS.pay, default: 'bank' })],
-    build: (v, c) => [{ rule: 'R14', input: { date: v.date, supplier: v.supplier, amount: cents(v.amount), method: v.method, allocations: c.ops.allocateOldest(v.supplier, cents(v.amount), 'supplier') } }] },
+  supplier_payment: { title: 'Pay a supplier', group: 'Purchases', help: 'A payment to a supplier. It is applied to the oldest unpaid item first, starting with any balance brought forward. You can choose a particular purchase or invoice instead.', fields: [date(), f('supplier', 'Supplier', 'supplier'), f('amount', 'Amount paid', 'money'), f('method', 'Paid from', 'choice', { options: METHODS.pay, default: 'bank' }), f('apply_to', 'Apply to', 'apply_to', { required: false, of: 'supplier' })],
+    build: (v, c) => [{ rule: 'R14', input: { date: v.date, supplier: v.supplier, amount: cents(v.amount), method: v.method, ...(v.apply_to ? { apply_to: v.apply_to } : {}), allocations: c.ops.allocateOldest(v.supplier, cents(v.amount), 'supplier', v.apply_to || null) } }] },
   supplier_credit: { title: 'Credit note from a supplier', group: 'Purchases', help: 'A credit or return from a supplier.', fields: [date(), f('supplier', 'Supplier', 'supplier'), f('amount', 'Credit amount', 'money'), f('ref', 'Credit note number', 'text'), f('against', 'Which purchase', 'open_item', { of: 'supplier', required: false })],
     build: (v) => [{ rule: 'R13', input: { date: v.date, supplier: v.supplier, amount: cents(v.amount), ...(v.ref ? { ref: v.ref } : {}), ...(v.against ? { against: v.against } : {}) } }] },
   supplier_invoice: { title: 'Supplier invoice', group: 'Purchases', help: 'Match the invoice to the deliveries it covers. This posts nothing by itself: it records which deliveries the invoice is for, and any difference is accepted separately.', fields: [date('Date entered'), f('supplier', 'Supplier', 'supplier'), f('number', 'Invoice number', 'text'), f('invoice_date', 'Date printed on the invoice', 'date', { required: false, default: '' }),
@@ -3980,9 +3983,57 @@ class Ops {
     else for (const t of E.store.all('source_txns')) { if (t.status !== 'posted') continue; const o = t.detail && t.detail.open; if (!o || o.party !== partyId || o.kind !== 'customer') continue; const open = E.openAmount(t.root_id); if (open > 0) out.push({ type: 'sale', id: t.root_id, ref: t.ref, open, date: t.effective_date || t.date || '' }); }
     return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.ref < b.ref ? -1 : 1));
   }
-  allocateOldest(partyId, amount, kind) {
-    let left = amount; const out = []; for (const it of this.openItems(partyId, kind)) { if (left <= 0) break; const a = Math.min(left, it.open); out.push(kind === 'supplier' ? (it.type === 'invoice' ? { invoice: it.id, amount: a } : { purchase: it.id, amount: a }) : { sale: it.id, amount: a }); left -= a; }
+  // Everything a customer still owes, or a supplier is still owed, as the screens list it: the balance brought forward from the opening position first (it is the oldest),
+  // then the open sales (or purchases and invoices) by date. The balance brought forward is what the ledger holds that no open item explains, so the items always add up to the
+  // balance. Money received beyond what is owed is shown apart as a credit not yet applied, never mixed into the items. The ledger and the engine's own open items are not changed.
+  accountItems(partyId, kind) {
+    const E = this.engine; const control = E.partyControl(partyId, kind); const raw = E.partyBalance(partyId, control); const balance = kind === 'supplier' ? -raw : raw;
+    const real = this.openItems(partyId, kind); const itemised = real.reduce((n, i) => n + i.open, 0); const rest = balance - itemised; const items = real.slice(); let unapplied = 0; let carried = 0;
+    if (rest > 0) { const opening = this.hasOpening(partyId, control); carried = rest; items.unshift({ type: opening ? 'opening' : 'other', id: opening ? 'opening' : 'other', ref: opening ? 'Balance brought forward' : 'Other balance (not itemised)', open: rest, date: opening ? E.settings.cutoff || '' : '', derived: true }); } else unapplied = -rest;
+    return { balance, items, carried_forward: carried, unapplied_credit: unapplied, reconciles: items.reduce((n, i) => n + i.open, 0) - unapplied === balance };
+  }
+  // Does this party have an opening position (the migration's opening entry or a later opening amendment) on this control account?
+  hasOpening(partyId, control) {
+    const E = this.engine; for (const t of E.store.all('source_txns')) { if (t.status !== 'posted' || (t.rule !== 'R42' && t.rule !== 'R43')) continue; for (const jid of t.journal_ids) for (const l of E.linesOf(jid)) if (l.party === partyId && l.account === String(control)) return true; }
+    return false;
+  }
+  // A payment is applied to the oldest item first. The balance brought forward is the oldest, and it has no entry of its own in the engine, so what is applied to it is simply
+  // not allocated to any sale (the engine keeps it as received but not yet allocated). A particular item can be chosen instead; whatever is left over then goes oldest first.
+  allocateOldest(partyId, amount, kind, applyTo = null) {
+    let left = amount; const out = []; const all = this.accountItems(partyId, kind).items; const pick = applyTo && applyTo !== 'opening' ? all.find((i) => i.id === applyTo && !i.derived) : null;
+    const order = pick ? [pick, ...all.filter((i) => i !== pick)] : all;
+    for (const it of order) {
+      if (left <= 0) break; const a = Math.min(left, it.open);
+      if (it.derived) { if (it.type === 'opening') left -= a; continue; }   // applied to the balance brought forward: nothing to link
+      out.push(kind === 'supplier' ? (it.type === 'invoice' ? { invoice: it.id, amount: a } : { purchase: it.id, amount: a }) : { sale: it.id, amount: a }); left -= a;
+    }
+    if (applyTo && applyTo !== 'opening' && !pick) out.pickMissing = true;   // the item the owner chose is no longer open: the caller says so
     return out;
+  }
+  // ---- offals owed on half carcasses ----
+  // Each half carcass entered "without offals" creates ONE entitlement, worked out from the tariff and (unless deferred) deducted from the supplier at once. A credit note that
+  // arrives later is only the supplier's confirmation of that entitlement: it must never deduct the same offals again. Entitlements not yet confirmed are listed here.
+  offalsPending(supplier) {
+    const E = this.engine; const done = this.lists ? this.lists.offalsConfirmed() : {};
+    return E.store.filter('offals_entitlements', (e) => e.supplier === supplier && e.kind === 'owed' && ['deducted', 'open'].includes(e.status) && !done[e.id]).map((e) => { const t = E.store.get('source_txns', e.purchase_txn); const now = E.entitlementNow(e); return { id: e.id, status: e.status, value: now.value, grams: e.weight_g, date: t ? t.delivery_date : '', ref: t ? t.ref : '' }; }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1));
+  }
+  offalsState(entId) { const E = this.engine; const e = E.store.get('offals_entitlements', entId); if (!e) return null; const c = this.lists ? this.lists.offalsConfirmed()[entId] : null; return { id: e.id, kind: e.kind, status: e.status, value: e.kind === 'owed' ? E.entitlementNow(e).value : e.value, confirmed: c || null }; }
+  async offalsCreditNote(v, { intent, confirm = [] } = {}) {
+    if (!v.entitlement) return null;   // not tied to a carcass: an ordinary credit note, saved by the form's normal path
+    const E = this.engine; const ent = E.store.get('offals_entitlements', v.entitlement);
+    if (!ent || ent.supplier !== v.supplier || ent.kind !== 'owed' || !['deducted', 'open'].includes(ent.status)) return { status: 'invalid', errors: { entitlement: 'Choose a carcass from the list' } };
+    if (!this.lists) throw new AppError('NO_LISTS', 'The confirmation cannot be recorded here.');
+    const had = this.lists.offalsConfirmed()[ent.id]; const value = E.entitlementNow(ent).value; const amount = cents(v.amount);
+    if (had) return { status: 'saved', results: [], replayed: true, warnings: [], info: [`This carcass was already confirmed by credit note ${had.ref || 'on ' + had.date}. Nothing was deducted again.`], txns: [], unchanged: [{ label: 'Offals credit note', amount: had.amount }], nothing_changed: true, summary: [] };
+    let results = []; const info = [];
+    if (ent.status === 'open') {   // deferred at purchase: the credit note is what settles it, by one deduction
+      const step = { kind: 'post', rule: 'R12', input: { date: v.date, entitlement: ent.id, method: 'deduction' }, label: 'Offals owed: deducted', action: 'add', to: value, idx: 0 };
+      try { results = await this._runSteps([step], intent, confirm); } catch (e) { const r = this._refusal(e, 1); if (r) return r; throw e; }
+      info.push(`The offals (${rs(value)}) were deducted from the supplier now, once, on this credit note.`);
+    } else info.push(`The offals (${rs(value)}) were already deducted when the carcass was entered. This credit note confirms them; nothing was deducted a second time.`);
+    if (amount !== value) info.push(`The credit note is ${rs(amount)} but the tariff value is ${rs(value)}. The difference of ${rs(amount - value, { sign: true })} is not posted. If the supplier really owes it, enter it as a separate credit note.`);
+    await this.lists.confirmOffals(ent.id, { ref: has(v.ref) ? String(v.ref).trim() : '', amount, value, date: v.date, at: this.clock(), settled_by: results[0] ? results[0].txn.id : null });
+    return { status: 'saved', results, replayed: false, warnings: [], info, txns: results.map((r) => r.txn.id), unchanged: [], summary: [{ label: 'Offals credit note confirmed', action: 'add', to: amount }] };
   }
   // ---- supplier invoices: gross and net kept apart ----
   // Gross = the full amount before any credit note. The engine nets credit notes recorded against a delivery once, when it works out what is still owed on the invoice.
@@ -4067,7 +4118,8 @@ class Ops {
   // values: strings as typed. intent: the id of this Save press. confirm: account codes the owner agreed may go below zero.
   async submit(formId, values, { intent, confirm = [] } = {}) {
     if (!intent) throw new AppError('INTENT_REQUIRED', 'A save needs its own identifier'); const val = this.validate(formId, values); if (!val.ok) return { status: 'invalid', errors: val.errors };
-    const form = FORMS[formId]; const planned = form.steps ? form.steps(values, { ops: this }) : form.build(values, { ops: this }).map((p) => ({ kind: 'post', ...p }));
+    const form = FORMS[formId]; if (form.special) { const sp = await form.special(this, values, { intent, confirm }); if (sp) return sp; }
+    const planned = form.steps ? form.steps(values, { ops: this }) : form.build(values, { ops: this }).map((p) => ({ kind: 'post', ...p }));
     if (!planned.length) return { status: 'invalid', errors: { _: 'Nothing to save' } };
     planned.forEach((s, n) => { s.idx = n; });   // a step keeps its place in the plan, so pressing Save again after a success repeats nothing
     const steps = planned.filter((s) => s.kind !== 'same'); const unchanged = planned.filter((s) => s.kind === 'same').map((s) => ({ label: s.label, amount: s.to }));
@@ -4098,16 +4150,16 @@ class Ops {
     // A change of kind (for example an ordinary customer becoming Dadai), or a payment: cancel the old entry first, then save the new one against the corrected position.
     return [{ kind: 'void', rule: old.rule, txn: old.id, reason, release: needsRelease }, ...built.filter((b) => b.kind === 'post' || b.kind === 'edit').map((b) => (b.kind === 'edit' ? { kind: 'edit', rule: b.rule, txn: b.txn, input: b.input, reason } : { kind: 'post', rule: b.rule, opts: b.opts, ...(['R05', 'R14'].includes(b.rule) ? { lazy: () => this._relinkPayment(b) } : { input: b.input }) }))];
   }
-  _relinkPayment(b) { const i = { ...b.input }; const kind = b.rule === 'R05' ? 'customer' : 'supplier'; const who = i.customer || i.supplier; i.allocations = this.allocateOldest(who, i.amount, kind); return i; }
+  _relinkPayment(b) { const i = { ...b.input }; const kind = b.rule === 'R05' ? 'customer' : 'supplier'; const who = i.customer || i.supplier; i.allocations = this.allocateOldest(who, i.amount, kind, i.apply_to || null); if (i.allocations.pickMissing) { (this._editNotes || []).push('The item this payment was applied to is no longer open, so the payment was applied oldest first. Check where it went.'); delete i.apply_to; } return i; }
   async edit(txnId, formId, values, { intent, confirm = [] } = {}) {
     if (!intent) throw new AppError('INTENT_REQUIRED', 'A save needs its own identifier'); const old = this.engine.txn(txnId);
     if (old.status !== 'posted') return { status: 'refused', code: 'NOT_CURRENT', message: 'That entry has already been changed or cancelled. Open the newest version.', posted: 0, of: 0 };
     if (formFor(old) !== formId) throw new AppError('WRONG_FORM', 'That entry belongs to a different screen.'); const val = this.validate(formId, values); if (!val.ok) return { status: 'invalid', errors: val.errors };
     let steps; try { steps = this._editSteps(old, formId, values); } catch (e) { const r = this._refusal(e, 1); if (r) return r; throw e; }
     if (steps.length === 1 && steps[0].kind === 'edit' && JSON.stringify(steps[0].input) === JSON.stringify(old.input)) return { status: 'saved', results: [], replayed: false, warnings: [], info: [], txns: [], unchanged: [{ label: describe(this.engine, old).label, amount: describe(this.engine, old).amount }], nothing_changed: true, summary: [] };
-    let results; try { results = await this._runSteps(steps, intent, confirm); } catch (e) { const r = this._refusal(e, steps.length); if (r) return r; throw e; }
+    const notes = []; this._editNotes = notes; let results; try { results = await this._runSteps(steps, intent, confirm); } catch (e) { const r = this._refusal(e, steps.length); if (r) return r; throw e; } finally { this._editNotes = null; }
     const warnings = []; for (const r of results) if (r.warnings) warnings.push(...r.warnings);
-    return { status: 'saved', results, replayed: results.every((r) => r.replayed), warnings, info: ['The earlier version is kept in the entry\'s history.'], txns: results.map((r) => r.txn.id), unchanged: [], summary: [] };
+    return { status: 'saved', results, replayed: results.every((r) => r.replayed), warnings, info: ['The earlier version is kept in the entry\'s history.', ...notes], txns: results.map((r) => r.txn.id), unchanged: [], summary: [] };
   }
   async cancel(txnId, { reason, intent, confirm = [], release = false } = {}) {
     if (!intent) throw new AppError('INTENT_REQUIRED', 'A save needs its own identifier'); const old = this.engine.txn(txnId);
@@ -4246,6 +4298,21 @@ const { controlFor } = __r("app/parties.mjs");
 const CATEGORIES = { 1: 'Cash in hand', 2: 'Bank accounts', 3: 'Juice funds and cheques in transit', 4: 'Customer receivables', 5: 'Azad receivable and payable', 6: 'Dadai', 7: 'Supplier payables', 8: 'Inventory', 9: 'Customer-owned stock (register only)', 10: 'Deposits and prepayments', 11: 'Fixed assets', 12: 'Loans', 13: "Director's current account", 14: 'Capital and retained earnings' };
 const SOURCES = { counted: 'Counted', statement: 'From a statement', agreed: 'Agreed with the party', legacy_formula: 'Accepted from the old-app formula', owner: 'Entered by the owner' };
 const RECONFIRM_CATS = new Set([1, 2, 3, 8, 9]);
+// FN-02: money in hand, in the bank or in transit, and stock, are counted or read from a statement; they are never accepted from a formula over old figures, and never "agreed with a party".
+const COUNTED_CATS = new Set([1, 2, 3, 8, 9]); const COUNTED_SOURCES = ['counted', 'statement', 'owner'];
+const AUTO_NOTE = { counted: 'Counted by the owner', statement: 'Read from a statement', agreed: 'Agreed with the party', owner: 'Entered by the owner' };
+// 0.6.1: a note stays optional for a routine confirmation (the source is the evidence), but a figure that is NOT the old-app figure, or that is confirmed again after the old-app figure changed, must say why.
+const GENERIC_NOTES = new Set([...Object.values(AUTO_NOTE), ...Object.keys(AUTO_NOTE), 'Confirmed nil on purpose', 'Nil on purpose', 'nil', 'zero', 'confirmed', 'entered'].map((x) => x.toLowerCase()));
+const realNote = (n) => { const t = String(n == null ? '' : n).trim(); return t.length >= 5 && !GENERIC_NOTES.has(t.toLowerCase()) ? t : null; };
+const cents = (c) => `Rs ${(c / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+function exceptionsOf(it, amount, side) {
+  const r = [];
+  if (it.proposal && (amount !== it.proposal.amount || (amount !== 0 && side !== it.proposal.side))) r.push(`the figure is not the old-app figure (${cents(it.proposal.amount)}${it.proposal.side === 'C' ? ' credit' : ''})`);
+  if (it.reconfirm && it.reconfirm_reason && it.reconfirm_reason.kind === 'proposal_changed') r.push('the old-app figure changed after you confirmed this item');
+  return r;
+}
+// Items that can be confirmed nil together: an amount-type item with no old-app proposal, no stored evidence amount, and not a counted/statement item.
+const NIL_NEVER = new Set(['cash', 'bank:1100', 'juice', 'inv:1300']);
 const NORMAL = { 1000: 'D', 1100: 'D', 1150: 'D', 1160: 'D', 1200: 'D', 1210: 'D', 1220: 'D', 1300: 'D', 1310: 'D', 1320: 'D', 1330: 'D', 1400: 'D', 1500: 'D', 1590: 'C', 2100: 'C', 2110: 'C', 2120: 'C', 2130: 'C', 2500: 'C', 2600: 'C', 3000: 'C', 3100: 'C' };
 const RUN = 'run-1';
 const isIso = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
@@ -4396,8 +4463,8 @@ class MigrationCentre {
     for (const s of this._specs()) {
       const key = `${RUN}/${s.key}`; const cur = this.db.get('mig_items', key); const applies = s.applies === undefined ? true : s.applies;
       if (!cur) { ops.push({ store: 'mig_items', key, value: { run: RUN, key: s.key, category: s.category, label: s.label, account: s.account, party: s.party || null, unit: s.unit, state: 'missing', side: s.account ? NORMAL[s.account] : null, amount: null, source: null, note: '', confirmed_at: null, version: 0, reconfirm: false, applies, evidence: s.evidence || null, proposal: s.proposal || null, lots: [] } }); continue; }
-      let reconfirm = cur.reconfirm; if (cur.state === 'confirmed' && cur.source === 'legacy_formula' && s.proposal && (s.proposal.amount !== cur.amount || s.proposal.side !== cur.side)) reconfirm = true;
-      const next = { ...cur, label: s.label, party: s.party || cur.party, applies, evidence: s.evidence || null, proposal: s.proposal || null, reconfirm };
+      let reconfirm = cur.reconfirm; let reason = cur.reconfirm_reason || null; if (cur.state === 'confirmed' && cur.source === 'legacy_formula' && s.proposal && (s.proposal.amount !== cur.amount || s.proposal.side !== cur.side)) { reconfirm = true; reason = { kind: 'proposal_changed', was: { amount: cur.amount, side: cur.side }, now: { amount: s.proposal.amount, side: s.proposal.side } }; }
+      const next = { ...cur, label: s.label, party: s.party || cur.party, applies, evidence: s.evidence || null, proposal: s.proposal || null, reconfirm, reconfirm_reason: reconfirm ? reason : null };
       if (JSON.stringify(next) !== JSON.stringify(cur)) ops.push({ store: 'mig_items', key, value: next });
     }
     if (ops.length) await this.db.commit(ops); return ops.length;
@@ -4406,19 +4473,42 @@ class MigrationCentre {
   async setItem(key, change) {
     const run = this._draft(); const it = this.item(key); if (!it) afail('UNKNOWN_ITEM', 'That item does not exist.'); if (!it.applies) afail('ITEM_NOT_APPLICABLE', 'That item is switched off.');
     const at = this.clock(); let next;
-    if (change.state === 'zero') { next = { ...it, state: 'zero', amount: 0, source: 'owner', note: String(change.note || 'Confirmed nil on purpose').trim(), confirmed_at: at, reconfirm: false, lots: [] }; }
-    else if (change.state === 'accept_proposal') { if (!it.proposal) afail('NO_PROPOSAL', 'There is no proposal for this item.'); next = { ...it, state: 'confirmed', amount: it.proposal.amount, side: it.proposal.side, source: 'legacy_formula', note: `Accepted from the old-app formula: ${it.proposal.formula}`, confirmed_at: at, reconfirm: false, accepted_proposal: it.proposal }; if (next.amount === 0) next.state = 'zero'; }
+    if (change.state === 'zero') { const ex = exceptionsOf(it, 0, it.side); if (ex.length && !realNote(change.note)) afail('NOTE_REQUIRED', `Say why this is nil: ${ex.join('; ')}.`); next = { ...it, state: 'zero', amount: 0, source: 'owner', note: String(change.note || 'Confirmed nil on purpose').trim(), confirmed_at: at, reconfirm: false, lots: [], exceptional: ex.length ? ex : null }; }
+    else if (change.state === 'accept_proposal') { if (!it.proposal) afail('NO_PROPOSAL', 'There is no proposal for this item.'); if (COUNTED_CATS.has(it.category)) afail('PROPOSAL_NOT_ALLOWED', 'Cash, bank, Juice and stock are counted or read from a statement; a figure from the old-app formula cannot be accepted here.'); next = { ...it, state: 'confirmed', amount: it.proposal.amount, side: it.proposal.side, source: 'legacy_formula', note: `Accepted from the old-app formula: ${it.proposal.formula}`, confirmed_at: at, reconfirm: false, accepted_proposal: it.proposal, exceptional: null }; if (next.amount === 0) next.state = 'zero'; }
     else if (change.state === 'confirmed') {
-      if (!SOURCES[change.source]) afail('SOURCE_REQUIRED', 'Say where the figure comes from (counted, statement, agreed with the party or entered).'); if (!String(change.note || '').trim()) afail('NOTE_REQUIRED', 'Add a short evidence note.');
+      if (!SOURCES[change.source]) afail('SOURCE_REQUIRED', 'Say where the figure comes from (counted, statement, agreed with the party or entered).'); if (change.source === 'legacy_formula') afail('SOURCE_NOT_ALLOWED', 'A figure from the old-app formula is accepted from the proposal, never typed in as a source.'); if (COUNTED_CATS.has(it.category) && !COUNTED_SOURCES.includes(change.source)) afail('SOURCE_NOT_ALLOWED', 'For cash, bank, Juice and stock the source is counted, a statement, or entered by the owner.'); change = { ...change, note: String(change.note == null ? '' : change.note).trim() || AUTO_NOTE[change.source] };
       if (it.unit === 'register') { const lots = Array.isArray(change.lots) ? change.lots : []; if (!lots.length || !lots.every((l) => String(l.cut || '').trim() && Number.isInteger(l.grams) && l.grams > 0)) afail('LOTS_REQUIRED', 'Enter at least one cut with a weight above zero, or mark the item as zero.'); next = { ...it, state: 'confirmed', lots: lots.map((l) => ({ cut: String(l.cut).trim(), grams: l.grams })), source: change.source, note: String(change.note).trim(), confirmed_at: at, reconfirm: false }; }
       else { if (!Number.isInteger(change.amount) || change.amount < 0) afail('BAD_AMOUNT', 'Enter an amount of zero or more.'); const side = change.side || NORMAL[it.account]; if (!['D', 'C'].includes(side)) afail('BAD_SIDE', 'Side must be debit or credit.'); const amt = change.amount; if (side !== NORMAL[it.account] && !['cust', 'supp', 'azad', 'dadai', 'director', 'retained'].some((p) => it.key.startsWith(p))) afail('SIDE_NOT_ALLOWED', 'This item cannot be on the other side.');
-        next = { ...it, state: amt === 0 ? 'zero' : 'confirmed', amount: amt, side, source: change.source, note: String(change.note).trim(), confirmed_at: at, reconfirm: false, lots: [] }; if (it.key === 'loan') next.lender = String(change.lender || '').trim() || null; if (it.key === 'loan' && amt > 0 && !next.lender) afail('LENDER_REQUIRED', 'Name the lender.'); }
+        const ex = exceptionsOf(it, amt, side); if (ex.length && !realNote(change.note)) afail('NOTE_REQUIRED', `Say why: ${ex.join('; ')}. A routine figure needs no note, but a difference from the old records must be explained.`);
+        next = { ...it, state: amt === 0 ? 'zero' : 'confirmed', amount: amt, side, source: change.source, note: String(change.note).trim(), confirmed_at: at, reconfirm: false, reconfirm_reason: null, lots: [], exceptional: ex.length ? ex : null }; if (it.key === 'loan') next.lender = String(change.lender || '').trim() || null; if (it.key === 'loan' && amt > 0 && !next.lender) afail('LENDER_REQUIRED', 'Name the lender.'); }
     } else afail('BAD_STATE', 'Choose zero, confirmed or accept the proposal.');
     next.version = it.version + 1;
-    await this.db.commit([{ store: 'mig_items', key: `${RUN}/${key}`, value: next }, { store: 'mig_versions', key: `${RUN}/${key}@${next.version}`, value: { item: key, version: next.version, at, state: next.state, amount: next.amount, side: next.side, source: next.source, note: next.note, lots: next.lots, via: change.state } }, { store: 'mig_runs', key: RUN, value: { ...run, last_edit_at: at, report: null } }]);
+    await this.db.commit([{ store: 'mig_items', key: `${RUN}/${key}`, value: next }, { store: 'mig_versions', key: `${RUN}/${key}@${next.version}`, value: { item: key, version: next.version, at, state: next.state, amount: next.amount, side: next.side, source: next.source, note: next.note, lots: next.lots, via: change.state, exceptional: next.exceptional || null } }, { store: 'mig_runs', key: RUN, value: { ...run, last_edit_at: at, report: null } }]);
     return next;
   }
   versions(key) { return this.db.filter('mig_versions', (v) => v.item === key).sort((a, b) => a.version - b.version); }
+  // ---------- lighter confirming (UI-10): nil items together, the next outstanding item, progress ----------
+  // Eligible: still missing (or waiting to be re-confirmed), an amount item (not a register), no old-app proposal, no stored amount in the evidence, not cash/bank/Juice/stock.
+  nilEligible(it) {
+    if (!it || !it.applies || it.unit === 'register') return false; if (NIL_NEVER.has(it.key) || COUNTED_CATS.has(it.category)) return false;
+    if (it.proposal && it.proposal.amount > 0) return false; const ev = it.evidence || {}; if (['stored_bank_opening', 'closing_value', 'on_stock_grams'].some((k) => ev[k])) return false;
+    if (it.category === 7 || it.category === 5 && it.key === 'azad:payable') return false;   // a supplier balance is read from the supplier's statement, never assumed nil
+    return it.state === 'missing' || !!it.reconfirm;
+  }
+  async setNilMany(keys, { note } = {}) {
+    const run = this._draft(); const list = Array.from(new Set(keys || [])); if (!list.length) afail('NOTHING_CHOSEN', 'Choose at least one item.');
+    const items = list.map((k) => this.item(k)); if (items.some((i) => !i)) afail('UNKNOWN_ITEM', 'One of those items does not exist.');
+    if (items.some((i) => !this.nilEligible(i) && !(i.state === 'zero' && i.applies))) afail('NOT_NIL_ELIGIBLE', 'Cash, bank, Juice, stock, receivables and supplier balances need a counted or stated figure; they cannot be confirmed nil together.');
+    const todo = items.filter((i) => this.nilEligible(i)); if (!todo.length) afail('NOTHING_CHOSEN', 'Those items are already confirmed.');
+    const at = this.clock(); const text = String(note || '').trim() || 'Confirmed nil on purpose'; const ops = []; const out = [];
+    for (const it of todo) { const next = { ...it, state: 'zero', amount: 0, source: 'owner', note: text, confirmed_at: at, reconfirm: false, lots: [], version: it.version + 1 }; out.push(next); ops.push({ store: 'mig_items', key: `${RUN}/${it.key}`, value: next }, { store: 'mig_versions', key: `${RUN}/${it.key}@${next.version}`, value: { item: it.key, version: next.version, at, state: 'zero', amount: 0, side: next.side, source: 'owner', note: text, lots: [], via: 'zero_many' } }); }
+    ops.push({ store: 'mig_runs', key: RUN, value: { ...run, last_edit_at: at, report: null } }); await this.db.commit(ops); return out;
+  }
+  _outstanding() { return this.items().filter((i) => i.applies && (i.state === 'missing' || i.reconfirm)); }
+  nextOutstanding(after = null) { const o = this._outstanding(); if (!o.length) return null; if (after) { const i = o.findIndex((x) => x.key === after); if (i >= 0) return o[i + 1] || null; const here = this.item(after); const later = here ? o.find((x) => x.category > here.category || (x.category === here.category && x.key > here.key)) : null; if (later) return later; } return o[0]; }
+  progress() { const all = this.items().filter((i) => i.applies); const open = all.filter((i) => i.state === 'missing' || i.reconfirm); return { total: all.length, done: all.length - open.length, open: open.length, reconfirm: open.filter((i) => i.reconfirm).length }; }
+  // FN-16: the opening difference, where it sits and which report supports it.
+  equityStatus() { const ol = this.openingLines(); const run = this.run(); return { unresolved: ol.residual, debit: ol.debit, credit: ol.credit, account: '3200', label: 'Unallocated opening equity', report_hash: run && run.report ? run.report.hash : null, reported: !!(run && run.report) }; }
 
   // ---------- opening journal lines (also used for the preview) ----------
   openingLines() {
@@ -4452,7 +4542,7 @@ class MigrationCentre {
     const stored = { weeks: m.weeks.length, revenue_stored: m.weeks.reduce((s, w) => s + (w.stored && w.stored.revenue !== undefined ? Math.round(Number(w.stored.revenue) * 100) : 0), 0) };
     const after = { weeks: m.weeks.filter((w) => run.cutoff && w.start >= run.cutoff).length, credit_entries: 0, purchase_lines: 0 }; if (run.cutoff) for (const w of m.weeks) { for (const e of w.credit) if (e.date >= run.cutoff) after.credit_entries++; for (const p of w.purchases) if (p.date >= run.cutoff) after.purchase_lines++; }
     const items = this.items().map((i) => ({ key: i.key, category: i.category, state: i.state, amount: i.amount, side: i.side, source: i.source, version: i.version, reconfirm: i.reconfirm, applies: i.applies, lots: i.lots, proposal: i.proposal ? { amount: i.proposal.amount, side: i.proposal.side } : null, proposal_difference: i.proposal && i.state === 'confirmed' && i.source !== 'legacy_formula' ? { proposed: i.proposal.amount, confirmed: i.amount } : null }));
-    const body = { snapshot: { id: snap.id, file_hash: snap.file_hash, exported_at: snap.exported_at }, cutoff: run.cutoff, totals: { weeks: T.weeks, first_week: T.firstWeek, last_week: T.lastWeek, cash: T.cash, juice: T.juice, cheque: T.cheque, credit: T.credit, revenue: T.revenue, revenue_as_stored_by_old_app: stored.revenue_stored, purchases_net: T.purchasesNet, purchase_credits: T.purchaseCredits, negative_lines: T.negativeLines, credit_entries: T.creditEntries, purchase_lines: T.purchaseLines, stored_mismatch_weeks: T.storedMismatch, ledger_settlements: T.creditLedger, expenses: T.expenses, payments: T.payments }, legacy_after_cutoff_not_imported: after, irregularities: irregularities(m).map((x) => ({ code: x.code, count: x.count })), names: this.names().map((n) => ({ key: n.key, decision: n.decision && n.decision.type })), items, opening: (({ debit, credit, residual }) => ({ debit, credit, residual }))(this.openingLines()) };
+    const body = { snapshot: { id: snap.id, file_hash: snap.file_hash, exported_at: snap.exported_at }, cutoff: run.cutoff, totals: { weeks: T.weeks, first_week: T.firstWeek, last_week: T.lastWeek, cash: T.cash, juice: T.juice, cheque: T.cheque, credit: T.credit, revenue: T.revenue, revenue_as_stored_by_old_app: stored.revenue_stored, purchases_net: T.purchasesNet, purchase_credits: T.purchaseCredits, negative_lines: T.negativeLines, credit_entries: T.creditEntries, purchase_lines: T.purchaseLines, stored_mismatch_weeks: T.storedMismatch, ledger_settlements: T.creditLedger, expenses: T.expenses, payments: T.payments }, legacy_after_cutoff_not_imported: after, irregularities: irregularities(m).map((x) => ({ code: x.code, count: x.count })), names: this.names().map((n) => ({ key: n.key, decision: n.decision && n.decision.type })), items, opening: (({ debit, credit, residual }) => ({ debit, credit, residual, goes_to: '3200', label: 'Unallocated opening equity (a difference that is explained later, never retained earnings or profit)' }))(this.openingLines()) };
     const hash = hashOf(body); const id = `rep-${hash.slice(0, 16)}`; const generated_at = this.clock();
     await this.db.commit([{ store: 'mig_reports', key: id, value: { id, hash, body } }, { store: 'mig_runs', key: RUN, value: { ...run, report: { id, hash, generated_at } } }]);
     return { id, hash, body };
@@ -4519,6 +4609,7 @@ class MigrationCentre {
 
 __exports.CATEGORIES = CATEGORIES;
 __exports.SOURCES = SOURCES;
+__exports.exceptionsOf = exceptionsOf;
 __exports.MigrationCentre = MigrationCentre;
 __exports.sha256Text = sha256Text;
 };
@@ -4545,12 +4636,39 @@ function controlTotals(E) {
   const tb = E.trialBalance(); const rows = tb.rows || []; let seq = 0; for (const j of E.allJournals()) if (j.seq > seq) seq = j.seq;
   return { journals: E.store.count('journals'), lines: E.store.count('lines'), source_txns: E.store.count('source_txns'), debit: tb.debit, credit: tb.credit, trial_balance_hash: hashOf(rows), invoices_issued: E.store.count('invoices'), highest_journal_seq: seq, parties: E.store.count('parties'), rev: (E.store.get('meta', 'rev') || { n: 0 }).n };
 }
+
+// ---------- the state fingerprint (0.6.1, A02) ----------
+// A backup is current only while it holds everything that would be lost if the phone were lost now. That is the whole ledger, the business details, the pick-lists, the stock-holder
+// settings, the offals confirmations, the Migration Centre decisions and the imported migration records. Only records ABOUT checking and backing up are left out: the backup
+// list itself, the reminder acknowledgement, integrity-check runs, the generated reconciliation report, and the counters that those bump. The fingerprint also carries the
+// ledger's identity, so a restored or different ledger with the same revision and journal count can never pass as the same state.
+const VOLATILE_COLLECTIONS = new Set(['integrity_runs', 'backup_log']);
+const VOLATILE_META = new Set(['rev', 'seq:audit', 'seq:integrity']);
+const VOLATILE_SETTINGS = new Set(['backup_reminder_shown']);
+const MIG_STATE = ['mig_runs', 'mig_items', 'aliases', 'mig_decisions'], MIG_EVIDENCE = ['legacy_snapshots', 'legacy_records', 'mig_versions', 'mig_log'];
+const STATE_LABELS = { ledger: 'entries in the books', ledger_id: 'a different ledger', 'settings.business': 'business details', 'settings.lists': 'pick-lists', 'settings.stock_holders': 'stock-holder settings', 'settings.offals_confirmed': 'offals confirmations', 'settings.primary_snapshot': 'the imported recovery data', migration: 'Migration Centre decisions', evidence: 'imported migration records' };
+const labelState = (key) => STATE_LABELS[key] || (key.startsWith('settings.') ? `setting ${key.slice(9)}` : key);
+const sortedPairs = (pairs) => pairs.slice().sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+const ledgerCache = new WeakMap();
+function ledgerHash(E) {
+  const key = `${(E.store.get('meta', 'rev') || { n: 0 }).n}:${E.store.count('journals')}`; const c = ledgerCache.get(E); if (c && c.key === key) return c.hash;
+  const o = {}; for (const coll of COLLECTIONS) { if (VOLATILE_COLLECTIONS.has(coll)) continue; const recs = sortedPairs(E.store.keys(coll).filter((k) => !(coll === 'meta' && VOLATILE_META.has(k))).map((k) => [k, E.store.get(coll, k)]).filter(([, v]) => !(coll === 'audit_log' && v && v.entity === 'integrity_run'))); o[coll] = sha256Text(JSON.stringify(recs)); }
+  const hash = sha256Text(JSON.stringify(o)); ledgerCache.set(E, { key, hash }); return hash;
+}
+function stateFingerprint(E, db) {
+  const parts = { ledger_id: E.ledgerInfo.id, ledger: ledgerHash(E) }; const settings = sortedPairs(Array.from(storeEntries(db, 'settings'))); for (const [k, v] of settings) if (!VOLATILE_SETTINGS.has(k)) parts[`settings.${k}`] = sha256Text(JSON.stringify(v));
+  const mig = {}; for (const st of MIG_STATE) mig[st] = sortedPairs(Array.from(storeEntries(db, st)).map(([k, v]) => [k, st === 'mig_runs' && v ? { ...v, report: null } : v])); parts.migration = sha256Text(JSON.stringify(mig));
+  const ev = {}; for (const st of MIG_EVIDENCE) { const keys = Array.from(storeEntries(db, st)).map(([k]) => k).sort(); ev[st] = [keys.length, sha256Text(keys.join('\n'))]; } parts.evidence = sha256Text(JSON.stringify(ev));
+  return { v: 1, hash: sha256Text(JSON.stringify(parts)), parts };
+}
+// The names of the parts that differ between two fingerprints (an empty list means the same state).
+const stateDiff = (a, b) => { const keys = new Set([...Object.keys(a.parts), ...Object.keys(b.parts)]); return [...keys].filter((k) => a.parts[k] !== b.parts[k]); };
 const recordsOf = (pairs) => pairs.slice().sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 function buildBackup({ engine, db, config, clock, device = 'iPhone (this device)' }) {
   const at = clock(); const eng = {}; for (const c of COLLECTIONS) { const recs = recordsOf(engine.store.keys(c).map((k) => [k, engine.store.get(c, k)])); eng[c] = { count: recs.length, sha256: sha256Text(JSON.stringify(recs)), records: recs }; }
   const app = {}; for (const s of APP_STORES) { if (s === 'backups') continue; const recs = recordsOf(Array.from(storeEntries(db, s))); app[s] = { count: recs.length, sha256: sha256Text(JSON.stringify(recs)), records: recs }; }
   const reg = db.get('registry', 'active'); const info = engine.ledgerInfo;
-  const body = { format: BACKUP_FORMAT, formatVersion: BACKUP_VERSION, build: { app: config.version, engine: info.engine_version, environment: config.env }, schema: { engine_db: 2, app_db: 1, collections: COLLECTIONS.length, app_stores: APP_STORES.length - 1 }, database: { ledger_id: info.id, ledger_db: reg ? reg.ledger_db : null, created_at: info.created_at, mode: info.mode }, exported_at: at, exported_at_mu: new Date(new Date(at).getTime() + 4 * 3600 * 1000).toISOString().replace('Z', '+04:00'), device, control: controlTotals(engine), stores: { engine: eng, app } };
+  const body = { format: BACKUP_FORMAT, formatVersion: BACKUP_VERSION, build: { app: config.version, engine: info.engine_version, environment: config.env }, schema: { engine_db: 2, app_db: 1, collections: COLLECTIONS.length, app_stores: APP_STORES.length - 1 }, database: { ledger_id: info.id, ledger_db: reg ? reg.ledger_db : null, created_at: info.created_at, mode: info.mode }, exported_at: at, exported_at_mu: new Date(new Date(at).getTime() + 4 * 3600 * 1000).toISOString().replace('Z', '+04:00'), device, control: { ...controlTotals(engine), state: stateFingerprint(engine, db) }, stores: { engine: eng, app } };
   const file_sha256 = sha256Text(JSON.stringify(body)); const text = JSON.stringify({ ...body, file_sha256 });
   return { name: backupName(at, config.backupPrefix), text, file_sha256, exported_at: at, bytes: new TextEncoder().encode(text).length, control: body.control };
 }
@@ -4581,14 +4699,26 @@ class BackupManager {
     const rec = this.db.find('backups', (b) => b.kind !== 'internal' && b.file_sha256 === r.header.file_sha256); if (!rec) return { status: 'not_recognised', header: r.header, message: 'The file is intact, but this device did not generate it. It cannot be marked verified here.' };
     const n = { ...rec, status: 'verified', verified_at: this.clock() }; await this.db.commit([{ store: 'backups', key: rec.id, value: n }]); return { status: 'verified', record: n, header: r.header };
   }
+  // Is a backup still current? A backup is current while the ledger holds exactly what it held when the backup was made. Anything that does not touch the ledger (making the
+  // reconciliation report, changing a pick-list, saving or checking a backup) cannot make a backup out of date; one new entry does. The state says which step comes next.
+  currency() {
+    const cur = controlTotals(this.getEngine()); cur.state = stateFingerprint(this.getEngine(), this.db); const all = this.list();
+    const judge = (b) => { if (!b) return null; const st = b.control && b.control.state; const changed = st ? stateDiff(st, cur.state) : null;
+      return { id: b.id, name: b.name, status: b.status, exported_at: b.exported_at, current: !!st && changed.length === 0, legacy: !st, changed, changed_labels: changed ? changed.map(labelState) : [], changes_since: Math.max(0, cur.rev - (b.control ? b.control.rev : 0)), entries_since: Math.max(0, cur.source_txns - (b.control ? b.control.source_txns : 0)) }; };
+    const latest = judge(all[0]); const verified = judge(all.find((b) => b.status === 'verified')); const rank = { verified: 3, export_started: 2, generated: 1 }; const currentOne = all.map(judge).filter((j) => j.current).sort((x, y) => (rank[y.status] || 0) - (rank[x.status] || 0))[0] || null;
+    const state = currentOne && currentOne.status === 'verified' ? 'verified_current' : currentOne ? (currentOne.status === 'export_started' ? 'check_it' : 'save_it') : (verified || latest) ? 'outdated' : 'none';
+    return { state, latest, verified, current: currentOne, ledger_rev: cur.rev };
+  }
+  // Plain words for what a backup is missing, for the screen and the Home reminder.
+  describeOutdated(j) { if (!j) return ''; if (j.legacy) return 'It was made before backups recorded everything they hold, so it cannot be shown to be complete.'; const bits = []; if (j.entries_since) bits.push(`${j.entries_since} ${j.entries_since === 1 ? 'entry was' : 'entries were'} made after it`); const rest = j.changed_labels.filter((x) => x !== 'entries in the books'); if (rest.length) bits.push(`${rest.join(', ')} changed after it`); else if (!bits.length && j.changed_labels.length) bits.push('the books changed after it'); return bits.join('; ') + '.'; }
   reminderDue(today) { const last = this.list().find((b) => b.status === 'verified'); const lastGen = this.list()[0]; const shown = this.db.get('settings', 'backup_reminder_shown'); if (shown && shown.date === today) return null; const age = (iso) => (iso ? Math.floor((Date.parse(today) - Date.parse(iso.slice(0, 10))) / 86400000) : null); return { due: true, last_verified_days: last ? age(last.verified_at || last.exported_at) : null, last_generated_days: lastGen ? age(lastGen.exported_at) : null }; }
   async reminderShown(today) { await this.db.commit([{ store: 'settings', key: 'backup_reminder_shown', value: { date: today } }]); }
 
   // ---------- staged restore ----------
   stage(text) {
     const r = inspectBackup(text); if (!r.ok) return { ok: false, errors: r.errors }; const E = this.getEngine(); const cur = controlTotals(E); const bk = r.header.control;
-    const sameLedger = r.header.database.ledger_id === E.ledgerInfo.id; const older = bk.rev < cur.rev || bk.journals < cur.journals;
-    return { ok: true, header: r.header, same_ledger: sameLedger, current: cur, backup: bk, older, requires_typed_choice: older || !sameLedger, higher_in_current: { journals: Math.max(0, cur.journals - bk.journals), source_txns: Math.max(0, cur.source_txns - bk.source_txns), revisions: Math.max(0, cur.rev - bk.rev) }, file: r.file };
+    const sameLedger = r.header.database.ledger_id === E.ledgerInfo.id; const curState = stateFingerprint(E, this.db); const otherDiffs = bk.state ? stateDiff(bk.state, curState).filter((k) => k !== 'ledger' && k !== 'ledger_id') : []; const older = bk.rev < cur.rev || bk.journals < cur.journals || (sameLedger && otherDiffs.length > 0);
+    return { ok: true, header: r.header, same_ledger: sameLedger, current: cur, backup: bk, older, requires_typed_choice: older || !sameLedger, also_differs: otherDiffs.map(labelState), higher_in_current: { journals: Math.max(0, cur.journals - bk.journals), source_txns: Math.max(0, cur.source_txns - bk.source_txns), revisions: Math.max(0, cur.rev - bk.rev) }, file: r.file };
   }
   async restore(stagedOrText, { typed = '' } = {}) {
     const st = typeof stagedOrText === 'string' ? this.stage(stagedOrText) : stagedOrText; if (!st.ok) afail('BACKUP_INVALID', st.errors.join(' '));
@@ -4605,18 +4735,24 @@ class BackupManager {
       for (const k of ['journals', 'lines', 'source_txns', 'debit', 'credit', 'trial_balance_hash', 'highest_journal_seq']) if (t[k] !== b[k]) afail('RESTORE_TOTALS', `After restoring, ${k} is ${t[k]} but the backup says ${b[k]}. The current data was not changed.`); }
     catch (e) { throw e instanceof AppError ? e : new AppError('RESTORE_FAILED', `The backup could not be restored (${e.message}). The current data was not changed.`); }
     // 3. app stores: state stores take the backup's version, evidence stores only gain records
-    const aops = []; for (const [s, st2] of Object.entries(d.stores.app)) { if (!APP_STORES.includes(s) || s === 'backups' || s === 'registry') continue; const have = new Map(Array.from(storeEntries(this.db, s)));
+    // 'drafts' (figures typed on Cash or Juice and not yet saved) belong to the screen of the moment, not to the books: a restore never brings them back.
+    const aops = []; for (const [s, st2] of Object.entries(d.stores.app)) { if (!APP_STORES.includes(s) || s === 'backups' || s === 'registry' || s === 'drafts') continue; const have = new Map(Array.from(storeEntries(this.db, s)));
       if (EVIDENCE_STORES.includes(s)) { for (const [k, v] of st2.records) if (!have.has(k)) aops.push({ store: s, key: k, value: v }); }
       else if (STATE_STORES.includes(s)) { const want = new Map(st2.records); for (const [k, v] of want) if (JSON.stringify(have.get(k)) !== JSON.stringify(v)) aops.push({ store: s, key: k, value: v }); for (const k of have.keys()) if (!want.has(k)) aops.push({ store: s, key: k, value: null }); }
+      else if (s === 'settings') { const want = new Map(st2.records.filter(([k]) => !VOLATILE_SETTINGS.has(k))); for (const [k, v] of want) if (JSON.stringify(have.get(k)) !== JSON.stringify(v)) aops.push({ store: s, key: k, value: v }); for (const k of have.keys()) if (!want.has(k) && !VOLATILE_SETTINGS.has(k)) aops.push({ store: s, key: k, value: null }); }
       else for (const [k, v] of st2.records) if (!have.has(k)) aops.push({ store: s, key: k, value: v }); }
     // 4. switch the pointer (previous database kept for roll-back), in the same write as the app stores
-    aops.push({ store: 'registry', key: 'active', value: { ...reg, ledger_db: name, ledger_id: engine.ledgerInfo.id, previous_ledger_db: reg.ledger_db, previous_ledger_id: reg.ledger_id, restored_from: d.file_sha256 || null, restored_at: this.clock(), db_version: reg.db_version } });
-    await this.db.commit(aops); this.setEngine(engine); return { status: 'restored', ledger_db: name, previous: reg.ledger_db, control: controlTotals(engine), snapshot: sid };
+    aops.push({ store: 'registry', key: 'active', value: { ...reg, ledger_db: name, ledger_id: engine.ledgerInfo.id, previous_ledger_db: reg.ledger_db, previous_ledger_id: reg.ledger_id, previous_settings: this._settingsNow(), restored_from: d.file_sha256 || null, restored_at: this.clock(), db_version: reg.db_version } });
+    await this.db.commit(aops); this.setEngine(engine); return { status: 'restored', ledger_db: name, previous: reg.ledger_db, control: { ...controlTotals(engine), state: stateFingerprint(engine, this.db) }, snapshot: sid };
   }
+  _settingsNow() { return Array.from(storeEntries(this.db, 'settings')).filter(([k]) => !VOLATILE_SETTINGS.has(k)).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]); }
   // One tap back to the database that was active before the last restore. The restored one is kept too.
   async rollback(openPrevious) {
     const reg = this.db.get('registry', 'active'); if (!reg.previous_ledger_db) afail('NOTHING_TO_ROLL_BACK', 'There is no earlier database to go back to.');
-    const engine = await openPrevious(reg.previous_ledger_db, reg.previous_ledger_id); await this.db.commit([{ store: 'registry', key: 'active', value: { ...reg, ledger_db: reg.previous_ledger_db, ledger_id: reg.previous_ledger_id, previous_ledger_db: reg.ledger_db, previous_ledger_id: reg.ledger_id, rolled_back_at: this.clock() } }]); this.setEngine(engine); return { status: 'rolled_back', ledger_db: reg.previous_ledger_db };
+    const engine = await openPrevious(reg.previous_ledger_db, reg.previous_ledger_id); const ops = [{ store: 'registry', key: 'active', value: { ...reg, ledger_db: reg.previous_ledger_db, ledger_id: reg.previous_ledger_id, previous_ledger_db: reg.ledger_db, previous_ledger_id: reg.ledger_id, previous_settings: this._settingsNow(), rolled_back_at: this.clock() } }];
+    // The business details, pick-lists and other settings go back with the ledger (a restore replaced them with the backup's).
+    if (Array.isArray(reg.previous_settings)) { const have = new Map(this._settingsNow()); const want = new Map(reg.previous_settings); for (const [k, v] of want) if (JSON.stringify(have.get(k)) !== JSON.stringify(v)) ops.push({ store: 'settings', key: k, value: v }); for (const k of have.keys()) if (!want.has(k)) ops.push({ store: 'settings', key: k, value: null }); }
+    await this.db.commit(ops); this.setEngine(engine); return { status: 'rolled_back', ledger_db: reg.previous_ledger_db };
   }
 }
 // Write a backup's engine records into a brand-new, empty database. The database is not in use until verified and switched to.
@@ -4628,7 +4764,11 @@ async function seedPersistence(p, engineStores) {
 __exports.BACKUP_FORMAT = BACKUP_FORMAT;
 __exports.BACKUP_VERSION = BACKUP_VERSION;
 __exports.backupName = backupName;
+__exports.STATE_LABELS = STATE_LABELS;
+__exports.labelState = labelState;
+__exports.stateDiff = stateDiff;
 __exports.controlTotals = controlTotals;
+__exports.stateFingerprint = stateFingerprint;
 __exports.buildBackup = buildBackup;
 __exports.inspectBackup = inspectBackup;
 __exports.BackupManager = BackupManager;
@@ -4692,6 +4832,16 @@ function partyDetail(E, id, kind) {
   const rows = E.store.filter('lines', (l) => l.party === id && l.account === String(ctl)).map((l) => ({ l, j: E.journal(l.journal_id) })).sort((a, b) => (a.l.date < b.l.date ? -1 : a.l.date > b.l.date ? 1 : a.j.seq - b.j.seq || (a.l.id < b.l.id ? -1 : 1))).map(({ l, j }) => { run += l.debit - l.credit; const t = E.store.get('source_txns', j.txn_id); return { line: l.id, date: l.date, journal: j.ref, txn: j.txn_id, ref: t ? t.ref : j.ref, rule: t ? t.rule : null, memo: j.memo || '', debit: l.debit, credit: l.credit, running: sign * run }; });
   return { id, name: p.name, kinds: p.kinds, control: ctl, balance: sign * E.partyBalance(id, ctl), ledger: rows.reverse(), net: p.kinds.length > 1 ? E.parties.net(id) : null };
 }
+// A party that is both customer and supplier (Azad): the two records stay separate in the ledger; this is the net position, shown on both of its pages. Anyone else gives null.
+function partyNet(E, id) { const p = E.party(id); if (!p || p.kinds.length < 2) return null; const n = E.parties.net(id); const direction = n.net > 0 ? 'owes_us' : n.net < 0 ? 'we_owe' : 'even'; return { name: p.name, receivable: n.receivable, payable: n.payable, net: n.net, abs: Math.abs(n.net), direction }; }
+// What is owed to suppliers: every supplier once. The Socovia expectation (Socovia's own balance plus Dadai's purchases and sales still waiting for Socovia to confirm) is a different
+// way of looking at some of the same money, so it is reported beside the total and never added to it. Dadai's purchases are in Dadai's row; Dadai's sales are a customer balance.
+function supplierSummary(E) {
+  const list = partyList(E, 'supplier'); const total = list.reduce((s, p) => s + p.balance, 0); const soc = E.parties.list().find((p) => /socovia/i.test(p.name)); const dad = E.parties.list().find((p) => /dadai/i.test(p.name));
+  const special = soc ? E.suppliers.combinedPayable(soc.id, dad ? dad.id : undefined) : null; const dadaiRow = dad ? list.find((p) => p.id === dad.id) : null; const socRow = soc ? list.find((p) => p.id === soc.id) : null;
+  return { list_total: total, special, socovia_id: soc ? soc.id : null, dadai_id: dad ? dad.id : null, dadai_in_list: dadaiRow ? dadaiRow.balance : 0, socovia_in_list: socRow ? socRow.balance : 0, other_suppliers: total - (dadaiRow ? dadaiRow.balance : 0) - (socRow ? socRow.balance : 0),
+    consistent: !special || (special.socovia_payable === (socRow ? socRow.balance : 0) && special.combined === special.socovia_payable + special.dadai_purchases_pending - special.dadai_sales_pending && (!dadaiRow || special.dadai_purchases_pending === dadaiRow.balance)) };
+}
 function azadView(E, id) { if (!id) return null; const n = E.parties.net(id); return { receivable: n.receivable, payable: n.payable, net: n.net, direction: n.net > 0 ? 'azad_owes' : n.net < 0 ? 'we_owe' : 'even' }; }
 function soconiaView(E, socovia, dadai) { if (!socovia) return null; return E.suppliers.combinedPayable(socovia, dadai || undefined); }
 
@@ -4736,6 +4886,8 @@ __exports.weekList = weekList;
 __exports.legacyWeekList = legacyWeekList;
 __exports.partyList = partyList;
 __exports.partyDetail = partyDetail;
+__exports.partyNet = partyNet;
+__exports.supplierSummary = supplierSummary;
 __exports.azadView = azadView;
 __exports.soconiaView = soconiaView;
 __exports.monthView = monthView;
@@ -4760,13 +4912,22 @@ const has = (x) => x !== undefined && x !== null && String(x).trim() !== '';
 const eff = (t) => t.effective_date || t.date;
 const cmpDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.entered_at < b.entered_at ? -1 : 1);
 
+// How the till and the Juice funds are grouped for the weekly walk: which entry types fall under which heading, in the order they are shown.
+const SUPPLY = { R10: 'suppliers', R17: 'suppliers', R14: 'suppliers' }, PERSONAL = { R29: 'personal', R28: 'personal' }, SPEND = { R24: 'expenses', R26: 'expenses' }, OPENING = { R42: 'opening', R43: 'opening' };
+const TILL_ROWS = { by: { ...SUPPLY, ...PERSONAL, ...SPEND, ...OPENING, R01: 'sales', R05: 'customers', R18: 'deposits', R19: 'from_bank', R45: 'juice' }, order: ['opening', 'sales', 'customers', 'suppliers', 'personal', 'expenses', 'deposits', 'from_bank', 'juice', 'other'],
+  label: { opening: 'Opening balance entered', sales: 'Cash sales', customers: 'Customer payments in cash', suppliers: 'Paid to suppliers', personal: 'Personal withdrawals and director pay', expenses: 'Expenses paid', deposits: 'Deposited to the bank', from_bank: 'Taken out of the bank for the shop', juice: 'Moved in from Juice', other: 'Other movements' } };
+const JUICE_ROWS = { by: { ...SUPPLY, ...PERSONAL, ...SPEND, ...OPENING, R02: 'sales', R05: 'customers', R22: 'deposits', R45: 'juice' }, order: ['opening', 'sales', 'customers', 'suppliers', 'personal', 'expenses', 'deposits', 'juice', 'other'],
+  label: { opening: 'Opening balance entered', sales: 'Juice sales', customers: 'Customer payments by Juice', suppliers: 'Paid to suppliers', personal: 'Personal withdrawals and director pay', expenses: 'Expenses paid', deposits: 'Transferred to the bank', juice: 'Moved out to the till', other: 'Other movements' } };
 class WeekDesk {
-  constructor({ engine, ops, lists, today }) { this.E = engine; this.ops = ops; this.lists = lists; this.today = today || (() => ops.today()); }
+  constructor({ engine, ops, lists, today }) { this.E = engine; this.ops = ops; this.lists = lists; this.today = today || (() => ops.today()); this._draftMem = new Map(); this._gridChain = Promise.resolve(); }
   cutoff() { return this.E.settings.cutoff || null; }
 
   // ---------- weeks ----------
   // Every Monday from the week that holds the cut-off up to this week. A cut-off in the middle of a week does NOT hide that week: it is listed as a part week.
-  mondays() { const cut = this.cutoff(); if (!cut) return []; const out = []; const last = mondayOf(this.today()); for (let d = mondayOf(cut); d <= last; d = addDays(d, 7)) out.push(d); return out.reverse(); }
+  // The week being worked on. It is read from the ledger, never remembered: the real current week, or the week after the latest archived one if that is later.
+  // Archiving Sunday's week on Sunday therefore opens next Monday's week at once, and it stays open after the app is closed and opened again.
+  activeMonday() { const t = mondayOf(this.today()); let latest = null; for (const a of this.E.store.all('week_archives')) if (!latest || a.week > latest) latest = a.week; const next = latest ? addDays(latest, 7) : null; return next && next > t ? next : t; }
+  mondays() { const cut = this.cutoff(); if (!cut) return []; const out = []; const last = this.activeMonday(); for (let d = mondayOf(cut); d <= last; d = addDays(d, 7)) out.push(d); return out.reverse(); }
   weekRow(monday) {
     const E = this.E; const w = E.reports.weeklyTrading(monday); const a = E.weeks.view(monday); const cut = this.cutoff();
     return { monday, sunday: addDays(monday, 6), revenue: w.revenue, gross_profit: w.gross_profit, provisional: w.provisional, archived: !!a.archived, revised: a.revised_after_archive !== 0 || a.gross_profit_change !== 0, part_from: cut && cut > monday && cut <= addDays(monday, 6) ? cut : null };
@@ -4781,7 +4942,7 @@ class WeekDesk {
     const E = this.E; const monday = mondayOf(anyDate); const sunday = addDays(monday, 6); const cut = this.cutoff(); const today = this.today();
     const w = E.reports.weeklyTrading(monday); const arch = E.weeks.view(monday); const stats = E.reports.purchaseStats(monday, sunday);
     const days = []; for (let i = 0; i < 7; i++) { const date = addDays(monday, i); days.push({ date, dow: DOW[i], before_cutoff: !!(cut && date < cut), future: date > today, cash: null, juice: null, cheques: [], credit: [] }); }
-    const idx = new Map(days.map((d) => [d.date, d])); const purchases = []; const credits = []; const payments = { suppliers_cash: 0, customers: 0, deposits: 0 }; let counts = [];
+    const idx = new Map(days.map((d) => [d.date, d])); const purchases = []; const credits = []; const payments = { suppliers_cash: 0, customers: 0, deposits: 0, juice_to_bank: 0 }; let counts = [];
     for (const t of E.store.all('source_txns')) {
       if (t.status !== 'posted') continue; const dt = t.rule === 'R36' ? eff(t) : t.date;
       if (t.rule === 'R10' || t.rule === 'R17') { if (t.delivery_date >= monday && t.delivery_date <= sunday) purchases.push(this._purchase(t)); continue; }
@@ -4791,7 +4952,7 @@ class WeekDesk {
       else if (t.rule === 'R03') d.cheques.push({ txn: t.id, amount: t.input.amount, ref: t.input.ref || '' });
       else if (t.rule === 'R04' || t.rule === 'R16' || t.rule === 'R08') d.credit.push(this._credit(t));
       else if (t.rule === 'R13') credits.push({ txn: t.id, date: dt, supplier: t.input.supplier, supplier_name: (E.party(t.input.supplier) || {}).name || '', amount: t.input.amount, ref: t.input.ref || '', item: t.input.item || '', kg: t.input.kg || '', offals_owed: t.input.kind === 'offals_owed' });
-      else if (t.rule === 'R14' && t.input.method === 'cash') payments.suppliers_cash += t.input.amount; else if (t.rule === 'R05') payments.customers += t.input.amount; else if (t.rule === 'R18') payments.deposits += t.input.amount;
+      else if (t.rule === 'R14' && t.input.method === 'cash') payments.suppliers_cash += t.input.amount; else if (t.rule === 'R05') payments.customers += t.input.amount; else if (t.rule === 'R18') payments.deposits += t.input.amount; else if (t.rule === 'R22') payments.juice_to_bank += t.input.amount;
       else if (t.rule === 'R36') counts.push(t);
     }
     for (const d of days) { d.cheques.sort((a, b) => (a.txn < b.txn ? -1 : 1)); d.credit.sort((a, b) => (a.ref < b.ref ? -1 : 1)); }
@@ -4812,18 +4973,36 @@ class WeekDesk {
       purchases, credits, purchases_by_supplier: [...bySupplier.values()].sort((a, b) => b.amount - a.amount),
       cost: { gross_purchases: gross, offals_supplied: stats.offals_supplied, offals_owed: stats.offals_credits + manualOwed, credit_notes: stats.purchase_credits - manualOwed, net_purchases: net, opening_stock: w.opening_stock, closing_stock: w.closing_stock, other: otherCost, cost_of_sales: w.cost_of_sales },
       gross_profit: w.gross_profit, margin_tenths: pct10(w.gross_profit, w.revenue), provisional: w.provisional, awaiting_invoice: w.awaiting_invoice, warnings: w.warnings,
-      indicators: { basis: 'Purchase-based: beef bought this week, never beef sold', kg_grams: kgG, cost_per_kg_gross: per(stats.beef_purchases), cost_per_kg_net: per(net), revenue_per_kg: per(w.revenue), gross_profit_per_kg: per(w.gross_profit), purchases_pct_tenths: pct10(gross, w.revenue) },
-      opening: this.opening(monday, w), closing: this._closing(monday, counts, w), cash_flow: this._cashFlow({ cash, juice, cheque, purchases, payments }),
+      indicators: { basis: 'Purchase-based figures: they use the kilograms of beef bought this week. These are not kilograms sold.', kg_grams: kgG, gross_purchases: gross, net_purchases: net, cost_per_kg_gross: per(stats.beef_purchases), cost_per_kg_net: per(net), revenue_per_kg: per(w.revenue), gross_profit_per_kg: per(w.gross_profit), purchases_pct_tenths: pct10(gross, w.revenue), net_purchases_pct_tenths: pct10(net, w.revenue) },
+      opening: this.opening(monday, w), closing: this._closing(monday, counts, w), cash_flow: this._cashFlow({ cash, juice, cheque, purchases, payments, monday, sunday }),
       archived: arch.archived ? { n: arch.archived.n, at: arch.archived.archived_at, gross_profit: arch.archived.snapshot.gross_profit, provisional: arch.archived.provisional } : null, revised_after_archive: arch.revised_after_archive, gross_profit_change: arch.gross_profit_change, previous: this._previous(monday),
     };
   }
-  // Same arithmetic as the old app's Cash Flow Summary: cash taken, less suppliers paid in cash, is the cash remaining; with Juice it is what is to be deposited in the bank.
-  _cashFlow({ cash, juice, cheque, purchases, payments }) {
-    const paidAtOnce = purchases.filter((p) => p.paid_method === 'cash').reduce((a, p) => a + p.amount, 0); const paid = paidAtOnce + payments.suppliers_cash;
-    return { cash_collected: cash, paid_to_suppliers_from_till: paid, cash_remaining: cash - paid, juice, to_deposit: cash - paid + juice, cheque, deposited_this_week: payments.deposits, customer_payments: payments.customers };
+  // The week's cash, in the order the money moves. Cash taken this week, less what was paid to suppliers from the till, is the cash left from the week; Juice is money held at
+  // MCB, not in the till. Cash already deposited and Juice already moved to the bank this week are taken off, so money that has been transferred is never shown as still waiting.
+  // "In the till now" and the Juice and bank balances are the real balances in the books (to the end of the week, or to today for the week in progress), whatever the week's own figures say.
+  _cashFlow({ cash, juice, cheque, purchases, payments, monday, sunday }) {
+    const E = this.E; const paidAtOnce = purchases.filter((p) => p.paid_method === 'cash').reduce((a, p) => a + p.amount, 0); const paid = paidAtOnce + payments.suppliers_cash;
+    const left = cash - paid; const fromWeek = left + juice; const moved = payments.deposits + payments.juice_to_bank; const asOf = sunday < this.today() ? sunday : this.today(); const f = E.reports.funds(asOf);
+    // What the week's trading produced (sales less what was paid out of the till for supplies) is one thing; what is actually there to deposit is another (0.6.1, A01). The second is
+    // read from the till and Juice balances in the books, so personal withdrawals, expenses, customer and supplier payments, transfers and opening balances are all counted once and
+    // a transfer between the till, Juice and the bank can never be counted twice.
+    const till = this._walk('1000', monday, asOf, TILL_ROWS), jf = this._walk('1150', monday, asOf, JUICE_ROWS); const avail = { cash: Math.max(0, till.now), juice: Math.max(0, jf.now) }; avail.total = avail.cash + avail.juice;
+    const tradingLeft = Math.max(0, fromWeek - moved);
+    return { cash_collected: cash, paid_to_suppliers_from_till: paid, cash_remaining: left, juice, money_from_week: fromWeek, cash_deposited: payments.deposits, juice_transferred: payments.juice_to_bank, already_moved: moved,
+      to_deposit: avail.total, trading_left: tradingLeft, other_changes: avail.total - (fromWeek - moved), available: avail, till, juice_account: jf, negative: [...(till.now < 0 ? [{ what: 'till', amount: till.now }] : []), ...(jf.now < 0 ? [{ what: 'Juice', amount: jf.now }] : [])],
+      over_moved: Math.max(0, moved - fromWeek), cheque, deposited_this_week: payments.deposits, customer_payments: payments.customers, till_now: f.cash, juice_funds_now: f.juice, bank_now: f.banks.reduce((n, b) => n + b.balance, 0), funds_as_of: asOf };
+  }
+  // One money account (the till 1000 or the Juice funds 1150) for the week: where it stood the day before, every movement in the week grouped by what caused it, and where it stands now.
+  // The rows are read from the ledger lines, anything not named falls into "Other movements", so start + rows always equals now.
+  _walk(account, monday, asOf, ROWS) {
+    const E = this.E; const start = E.balance(account, { asOf: addDays(monday, -1) }); const now = E.balance(account, { asOf }); const sum = {};
+    for (const l of E.store.all('lines')) { if (l.account !== account || l.date < monday || l.date > asOf) continue; const j = E.journal(l.journal_id); const t = j && E.store.get('source_txns', j.txn_id); const key = (t && ROWS.by[t.rule]) || 'other'; sum[key] = (sum[key] || 0) + l.debit - l.credit; }
+    const rows = ROWS.order.map((key) => ({ key, label: ROWS.label[key], amount: sum[key] || 0 })).filter((r) => r.amount !== 0);
+    return { start, rows, now, from: monday, to: asOf };
   }
   _credit(t) { const E = this.E; const d = t.detail; const c = E.party(t.input.customer) || {}; return { txn: t.id, ref: t.ref, rule: t.rule, date: t.date, customer: t.input.customer, customer_name: c.name || '', amount: d.gross, on_stock: t.rule === 'R08', lines: (d.items || []).map((x) => ({ category: x.category, cut: x.cut || '', grams: x.grams, rate: x.rate, amount: x.net, description: x.description || '' })) }; }
-  _purchase(t) { const E = this.E; const d = t.detail; return { txn: t.id, ref: t.ref, rule: t.rule, date: t.delivery_date, entered_at: t.entered_at, supplier: d.supplier, supplier_name: (E.party(d.supplier) || {}).name || '', amount: d.total, via_socovia: !!d.via_socovia, invoice_number: d.invoice_number || '', grams: (d.items || []).reduce((s, x) => s + (x.account === '5010' && x.grams ? x.grams : 0), 0), offals: (d.offals || []).map((o) => ({ kind: o.kind, value: o.value, grams: o.grams })), lines: (d.items || []).map((x) => ({ category: x.category, cut: x.cut || '', grams: x.grams, rate: x.rate, amount: x.net, description: x.description || '', carcass: x.carcass || null, offals: x.offals || null })), paid: !!d.paid, paid_method: d.paid ? d.paid.method : null }; }
+  _purchase(t) { const E = this.E; const d = t.detail; return { txn: t.id, ref: t.ref, rule: t.rule, date: t.delivery_date, entered_at: t.entered_at, supplier: d.supplier, supplier_name: (E.party(d.supplier) || {}).name || '', amount: d.total, via_socovia: !!d.via_socovia, invoice_number: d.invoice_number || '', grams: (d.items || []).reduce((s, x) => s + (x.account === '5010' && x.grams ? x.grams : 0), 0), offals: (d.offals || []).map((o) => ({ kind: o.kind, value: o.value, grams: o.grams })), lines: (d.items || []).map((x) => ({ category: x.category, cut: x.cut || '', grams: x.grams, rate: x.rate, amount: x.net, description: x.description || '', carcass: x.carcass || null, offals: x.offals || null })), paid: !!d.paid, paid_method: d.paid ? d.paid.method : null, entitlements: E.store.filter('offals_entitlements', (e) => e.purchase_txn === t.id).map((e) => ({ id: e.id, kind: e.kind, status: e.status })) }; }
   _previous(monday) { const E = this.E; const cut = this.cutoff(); const prev = addDays(monday, -7); if (!cut || addDays(prev, 6) < cut) return null; const w = E.reports.weeklyTrading(prev); const four = []; for (let i = 1; i <= 4; i++) { const m = addDays(monday, -7 * i); if (addDays(m, 6) >= cut) four.push(E.reports.weeklyTrading(m).gross_profit); } return { monday: prev, revenue: w.revenue, gross_profit: w.gross_profit, four_week_avg_gross_profit: four.length ? Math.round(four.reduce((s, x) => s + x, 0) / four.length) : null, weeks_averaged: four.length }; }
 
   // ---------- stock: opening carries forward by itself; closing is what is left, or a confirmed "nothing left" ----------
@@ -4889,7 +5068,24 @@ class WeekDesk {
     return { steps, errors };
   }
   gridPreview(kind, anyDate, values, o) { const { steps, errors } = this.gridSteps(kind, anyDate, values, o); return { errors, changes: steps.filter((s) => s.kind !== 'same').map((s) => ({ label: s.label, action: s.action, from: s.from, to: s.to })), unchanged: steps.filter((s) => s.kind === 'same').length }; }
-  async saveGrid(kind, anyDate, values, { intent, cancelEmpty = false, confirm = [] } = {}) {
+  // ---------- figures typed on a Cash or Juice grid but not yet saved (0.6.1) ----------
+  // They are kept in memory and in the app database the moment they are typed, until the ledger holds them, so closing the app, leaving the screen or a failed save never loses a figure.
+  _draftKey(kind, monday) { return `grid:${kind}:${monday}`; }
+  _db() { return this.lists && this.lists.db ? this.lists.db : null; }
+  gridDraft(kind, anyDate) { const k = this._draftKey(kind, mondayOf(anyDate)); if (this._draftMem.has(k)) return this._draftMem.get(k); const d = this._db(); return (d && d.get('drafts', k)) || null; }
+  gridDrafts() {
+    const out = new Map(); const d = this._db(); if (d) for (const r of d.all('drafts')) if (r && r.kind && r.monday && r.values) out.set(this._draftKey(r.kind, r.monday), r);
+    for (const [k, r] of this._draftMem) { if (r) out.set(k, r); else out.delete(k); } return [...out.values()].filter((r) => r.values && Object.keys(r.values).length).sort((a, b) => (a.monday + a.kind < b.monday + b.kind ? -1 : 1));
+  }
+  // values: { date: typed text } for the days whose typed figure is not what the books hold. An empty object clears the record. Returns false if it could not be stored (it still stays in memory).
+  async setGridDraft(kind, anyDate, values) {
+    const monday = mondayOf(anyDate); const k = this._draftKey(kind, monday); const rec = Object.keys(values).length ? { kind, monday, values: { ...values } } : null; this._draftMem.set(k, rec); const d = this._db(); if (!d) return true;
+    if (!rec && !d.get('drafts', k)) { this._draftMem.delete(k); return true; }
+    try { await d.commit([{ store: 'drafts', key: k, value: rec }]); if (!rec) this._draftMem.delete(k); return true; } catch { return false; }
+  }
+  // One save at a time: a second save of the same kind waits for the first and then looks at the books as they are, so the same day can never be entered twice.
+  saveGrid(kind, anyDate, values, opts = {}) { const run = () => this._saveGrid(kind, anyDate, values, opts); const p = this._gridChain.then(run, run); this._gridChain = p.catch(() => {}); return p; }
+  async _saveGrid(kind, anyDate, values, { intent, cancelEmpty = false, confirm = [] } = {}) {
     if (!intent) throw new AppError('INTENT_REQUIRED', 'A save needs its own identifier'); const { steps, errors } = this.gridSteps(kind, anyDate, values, { cancelEmpty });
     if (Object.keys(errors).length) return { status: 'invalid', errors }; const act = steps.filter((s) => s.kind !== 'same'); const unchanged = steps.filter((s) => s.kind === 'same').map((s) => ({ label: s.label, amount: s.to }));
     if (!act.length) return { status: 'saved', results: [], txns: [], warnings: [], info: [], unchanged, nothing_changed: true, summary: [] };
@@ -4936,12 +5132,15 @@ function invoiceDoc(inv, business) {
   const rows = inv.items.map((x) => ({ cells: [shortDate(x.date), x.item, x.grams ? kgPlain(x.grams) : '', x.rate ? money(x.rate) : '', money(x.amount)], badge: x.stock ? 'STOCK' : null, sub: x.description && !x.grams ? x.description : null }));
   const stmt = [['Balance brought forward', money(inv.balance_bf)], ['Less: Payments received', inv.payments ? neg(inv.payments) : money(0)]];
   if (inv.credit_notes) stmt.push(['Less: Credit notes', neg(inv.credit_notes)]);
-  stmt.push(['Net balance b/f', money(inv.net_bf), { top: true }], ['Current Invoice', money(inv.current_invoice)], ['TOTAL DUE', `Rs ${money(inv.total_due)}`, { bold: true, shade: true, top: true }]);
+  stmt.push(['Net balance b/f', money(inv.net_bf), { top: true }], ['Current Invoice', money(inv.current_invoice)]);
+  for (const a of inv.adjustments) stmt.push([`${a.amount < 0 ? 'Less' : 'Add'}: ${a.label}`, a.amount < 0 ? neg(-a.amount) : money(a.amount)]);
+  stmt.push(['TOTAL DUE', `Rs ${money(inv.total_due)}`, { bold: true, shade: true, top: true }]);
   const blocks = [
     { t: 'heading', text: 'Items Supplied' },
     { t: 'table', cols: [{ label: 'Date', w: 0.13 }, { label: 'Item', w: 0.39, badge: true }, { label: 'Qty kg', w: 0.15, align: 'r' }, { label: 'Rate Rs', w: 0.15, align: 'r' }, { label: 'Amount Rs', w: 0.18, align: 'r' }], rows, foot: [{ cells: ['', 'Subtotal', '', '', money(inv.subtotal)] }], empty: 'Nothing was supplied this week.' },
     { t: 'heading', text: 'Account Statement' }, { t: 'kv', rows: stmt },
   ];
+  if (inv.opening_amendments) blocks.push({ t: 'note', text: `The balance brought forward includes an opening balance amendment of Rs ${money(inv.opening_amendments)}.` });
   if (inv.items.some((x) => x.stock)) blocks.push({ t: 'note', text: 'Items marked STOCK were placed in your held stock and invoiced once, when they were placed. Later deliveries from that stock are not invoiced again.' });
   const b = business || {}; const terms = b.terms_days ? `Payment terms: ${b.terms_days} days.` : ''; if (terms || b.bank) blocks.push({ t: 'note', text: [terms, b.bank ? `Bank details: ${b.bank}` : ''].filter(Boolean).join('  ') });
   return { kind: 'Invoice', file_stem: `Invoice_${inv.reference}_${slug(inv.customer.name)}`, title: 'INVOICE', as_of: inv.sunday, business: b, meta: [['Invoice No', inv.reference], ['Bill To', inv.customer.name], ['Period', `${niceDate(inv.monday)} to ${niceDate(inv.sunday)}`], ['Date', niceDate(inv.sunday)]], blocks };
@@ -4957,14 +5156,14 @@ function statementDoc({ name, kind, ledger, balance, from, to, asOf }, business)
 
 // ---- meat held for a customer, by cut, and what has been delivered ----
 function stockDoc({ name, stock, asOf }, business) {
-  const rows = stock.cuts.map((c) => ({ cells: [c.cut, kgPlain(c.placed), kgPlain(c.delivered + c.lost), kgPlain(c.held), money(c.value)] }));
+  const rows = stock.cuts.map((c) => ({ cells: [c.cut, kgPlain(c.placed), kgPlain(c.delivered + c.lost), kgPlain(c.held), c.unvalued_grams ? `${money(c.value)} (+${kgPlain(c.unvalued_grams)} kg: n/a)` : money(c.value)] }));
   const moves = stock.moves.filter((m) => m.kind !== 'placement').map((m) => ({ cells: [shortDate(m.date), m.cut, m.kind === 'delivery' ? 'Delivered' : m.kind === 'loss' ? 'Loss' : 'Adjustment', kgPlain(Math.abs(m.grams))] }));
   const placed = stock.moves.filter((m) => m.kind === 'placement').map((m) => ({ cells: [shortDate(m.date), m.cut, 'Placed', kgPlain(m.grams)] }));
   const all = [...placed, ...moves].sort((a, b) => 0);
   return { kind: 'Stock statement', file_stem: `Stock_${slug(name)}_${asOf}`, title: 'STOCK STATEMENT', as_of: asOf, business: business || {}, meta: [['Customer', name], ['As at', niceDate(asOf)]],
     blocks: [{ t: 'heading', text: 'Meat held for you' }, { t: 'table', cols: [{ label: 'Cut', w: 0.32 }, { label: 'Placed kg', w: 0.17, align: 'r' }, { label: 'Delivered kg', w: 0.17, align: 'r' }, { label: 'Held kg', w: 0.15, align: 'r' }, { label: 'Value Rs', w: 0.19, align: 'r' }], rows, foot: [{ cells: ['Total', '', '', kgPlain(stock.total_held), money(stock.total_value)] }], empty: 'No meat is held for this customer.' },
       { t: 'heading', text: 'Placements and deliveries' }, { t: 'table', cols: [{ label: 'Date', w: 0.2 }, { label: 'Cut', w: 0.36 }, { label: 'What', w: 0.24 }, { label: 'Kg', w: 0.2, align: 'r' }], rows: stock.moves.slice().reverse().map((m) => ({ cells: [shortDate(m.date), m.cut, m.kind === 'placement' ? 'Placed' : m.kind === 'delivery' ? 'Delivered' : m.kind === 'loss' ? 'Loss' : 'Adjustment', kgPlain(Math.abs(m.grams))] })), empty: 'Nothing yet.' },
-      { t: 'note', text: 'Meat in held stock is yours and was invoiced when it was placed. A delivery from it is not invoiced again.' }] };
+      { t: 'note', text: `Meat held for you was invoiced when it was placed. A delivery from it is not invoiced again.${stock.value_unavailable_grams ? ` ${kgPlain(stock.value_unavailable_grams)} kg brought from the old app has no price recorded, so no value is shown for it.` : ''}` }] };
 }
 
 // ---- the weekly report: the sections of the old weekly report, from the ledger ----
@@ -4984,8 +5183,12 @@ function weeklyDoc(s, business) {
   blocks.push({ t: 'heading', text: 'Stock Adjustment' }, { t: 'table', title: 'Opening stock', cols: [{ label: 'Item', w: 0.46 }, { label: 'Qty kg', w: 0.16, align: 'r' }, { label: 'Rate', w: 0.16, align: 'r' }, { label: 'Amount Rs', w: 0.22, align: 'r' }], rows: stk(s.opening.items, s.opening.total), foot: [{ cells: ['Opening stock', '', '', money(s.opening.total)] }] },
     { t: 'table', title: s.closing.state === 'not_counted' ? 'Closing stock (not counted yet)' : 'Closing stock', cols: [{ label: 'Item', w: 0.46 }, { label: 'Qty kg', w: 0.16, align: 'r' }, { label: 'Rate', w: 0.16, align: 'r' }, { label: 'Amount Rs', w: 0.22, align: 'r' }], rows: s.closing.state === 'not_counted' ? [] : stk(s.closing.items, s.closing.total), empty: 'Not counted yet.', foot: [{ cells: ['Closing stock', '', '', money(s.closing.state === 'not_counted' ? 0 : s.closing.total)] }] });
   blocks.push({ t: 'heading', text: 'Profit and Loss Summary' }, { t: 'kv', rows: [['Total Revenue', money(s.revenue)], ['Purchases (Gross)', money(c.gross_purchases)], ...(c.offals_supplied ? [['+ Offals supplied', money(c.offals_supplied)]] : []), ...(c.offals_owed ? [['- Offals Owed', neg(c.offals_owed)]] : []), ...(c.credit_notes ? [['- Credit notes', neg(c.credit_notes)]] : []), ['Net Purchases', money(c.net_purchases), { top: true }], ['+ Opening Stock', money(c.opening_stock)], ['- Closing Stock', money(c.closing_stock)], ...(c.other ? [['Other cost adjustments', money(c.other)]] : []), ['Real COS', money(c.cost_of_sales), { top: true }], ['Gross Profit', money(s.gross_profit), { bold: true, shade: true }]] });
-  const f = s.cash_flow; blocks.push({ t: 'heading', text: 'Cash Flow Summary' }, { t: 'kv', rows: [['Cash sales', money(f.cash_collected)], ['Paid to suppliers (cash)', neg(f.paid_to_suppliers_from_till)], ['Cash Remaining', money(f.cash_remaining), { top: true }], ['+ Juice', money(f.juice)], ['TO DEPOSIT IN BANK', money(f.to_deposit), { bold: true, shade: true }]] });
-  const ind = s.indicators; if (ind.kg_grams) blocks.push({ t: 'heading', text: 'Weekly statistics' }, { t: 'note', text: ind.basis }, { t: 'kv', rows: [['Beef bought (kg)', kgPlain(ind.kg_grams)], ['Cost per kg (gross)', ind.cost_per_kg_gross !== null ? money(ind.cost_per_kg_gross) : '-'], ['Cost per kg (net of offals and credits)', ind.cost_per_kg_net !== null ? money(ind.cost_per_kg_net) : '-'], ['Revenue per kg bought', ind.revenue_per_kg !== null ? money(ind.revenue_per_kg) : '-'], ['Gross profit per kg bought', ind.gross_profit_per_kg !== null ? money(ind.gross_profit_per_kg) : '-'], ['Purchases as a share of sales', pc(ind.purchases_pct_tenths)]] });
+  const f = s.cash_flow; blocks.push({ t: 'heading', text: 'Cash Flow Summary' }, { t: 'kv', rows: [['Cash sales', money(f.cash_collected)], ...(f.paid_to_suppliers_from_till ? [['Paid to suppliers from the till', neg(f.paid_to_suppliers_from_till)]] : []), ['Cash left from the week', money(f.cash_remaining), { top: true }], ['Juice received', money(f.juice)], ['Money from this week', money(f.money_from_week), { top: true }], ...(f.already_moved ? [['Already deposited or transferred', neg(f.already_moved)]] : []), ...(f.other_changes ? [['Withdrawals, expenses and other changes', money(f.other_changes)]] : []), ['TO DEPOSIT IN BANK (still to deposit)', money(f.to_deposit), { bold: true, shade: true }]] });
+  if (f.other_changes) blocks.push({ t: 'note', text: "This is what is really in the till and the Juice account on that date. It differs from the week's takings by the withdrawals, expenses, payments and opening balances listed under Money held." });
+  for (const n of f.negative) blocks.push({ t: 'note', text: `The ${n.what === 'till' ? 'till' : 'Juice account'} shows ${money(n.amount)}, below zero. It is not counted as money to deposit.` });
+  const walk = (a, startLabel, nowLabel) => [...(a.start !== 0 || a.rows.length ? [[startLabel, money(a.start)]] : []), ...a.rows.map((r) => [r.label, money(r.amount)]), [nowLabel, money(a.now), { top: true }]];
+  blocks.push({ t: 'heading', text: `Money held on ${niceDate(f.funds_as_of)}` }, { t: 'kv', rows: [...walk(f.till, 'In the till at the start of the week', 'Cash in the till'), ...walk(f.juice_account, 'In the Juice account at the start of the week', 'Juice funds'), ['Bank', money(f.bank_now), { top: true }]] });
+  const ind = s.indicators; if (ind.kg_grams) blocks.push({ t: 'heading', text: 'Weekly statistics' }, { t: 'note', text: ind.basis }, { t: 'kv', rows: [['Gross purchases', money(ind.gross_purchases)], ['Net purchases (after offals and credit notes)', money(ind.net_purchases)], ['Beef bought (kg)', kgPlain(ind.kg_grams)], ['Cost per kg bought (gross)', ind.cost_per_kg_gross !== null ? money(ind.cost_per_kg_gross) : '-'], ['Cost per kg bought (net)', ind.cost_per_kg_net !== null ? money(ind.cost_per_kg_net) : '-'], ['Sales per kg bought', ind.revenue_per_kg !== null ? money(ind.revenue_per_kg) : '-'], ['Gross profit per kg bought', ind.gross_profit_per_kg !== null ? money(ind.gross_profit_per_kg) : '-'], ['Gross purchases as a share of sales', pc(ind.purchases_pct_tenths)], ...(ind.net_purchases_pct_tenths !== undefined ? [['Net purchases as a share of sales', pc(ind.net_purchases_pct_tenths)]] : [])] });
   return { kind: 'Weekly report', file_stem: `Weekly_Report_${s.monday}_to_${s.sunday}`, title: 'WEEKLY REPORT', as_of: s.sunday, business: business || {}, meta: [['Week', `${niceDate(s.monday)} to ${niceDate(s.sunday)}`], ['Status', `${s.archived ? 'Archived' : 'Open'}${s.provisional ? ' - provisional' : ''}`]], blocks };
 }
 
@@ -5009,7 +5212,7 @@ const PDFLIB_SHA256 = '0f9a5cad07941f0826586c94e089d89b918c46e5c17cf2d5a3c6f666e
 // Every document this TEST build makes carries this on every page: a red band at the top, a diagonal mark across the page and the footer. It cannot be switched off from the screen; a production build is a separate, approved change.
 const TEST_MARK = 'TEST \u2014 NOT VALID FOR PAYMENT';
 const A4 = { w: 595.28, h: 841.89 }; const M = { x: 40, top: 40, bottom: 54 };
-const C = { green: [0.122, 0.361, 0.227], green2: [0.173, 0.478, 0.306], ivory: [0.984, 0.973, 0.937], ink: [0.114, 0.165, 0.133], muted: [0.4, 0.44, 0.42], line: [0.89, 0.86, 0.78], gold: [0.69, 0.553, 0.18], band: [0.933, 0.961, 0.937], red: [0.651, 0.239, 0.184] };
+const C = { green: [0.122, 0.361, 0.227], green2: [0.173, 0.478, 0.306], ivory: [1, 1, 1], ink: [0.114, 0.165, 0.133], muted: [0.4, 0.44, 0.42], line: [0.86, 0.87, 0.89], gold: [0.69, 0.553, 0.18], band: [0.945, 0.953, 0.949], red: [0.651, 0.239, 0.184] };
 const SPECIAL = { '−': '-', '–': '-', '—': '-', '‘': "'", '’': "'", '“': '"', '”': '"', '→': 'to', '…': '...', '‹': '<', '›': '>', ' ': ' ', '•': '-', '€': 'EUR' };
 // Text for the built-in fonts: letters with accents are kept, anything the font cannot draw becomes a plain stand-in, never a failure.
 const winAnsi = (s) => String(s ?? '').replace(/[^\x20-\x7E¡-ÿ]/g, (ch) => (ch in SPECIAL ? SPECIAL[ch] : ch === '\n' ? ' ' : '?'));
@@ -5039,7 +5242,7 @@ async function renderPdf(spec, PDFLib) {
     page = doc.addPage([A4.w, A4.h]); pages.push(page); rect(0, 0, A4.w, A4.h, C.ivory); y = A4.h - M.top;
     if (first) {
       rect(0, A4.h - 96, A4.w, 96, C.green); text(biz.name || 'DS Beef', M.x, A4.h - 50, 22, bold, [1, 1, 1]); const sub = [biz.company, biz.address].filter(Boolean).join('  |  '); if (sub) text(sub, M.x, A4.h - 68, 8.5, font, [0.86, 0.93, 0.88]); const ph = [biz.phone && `Tel ${biz.phone}`, biz.brn && `BRN ${biz.brn}`, biz.vat && `VAT ${biz.vat}`].filter(Boolean).join('  |  '); if (ph) text(ph, M.x, A4.h - 80, 8.5, font, [0.86, 0.93, 0.88]);
-      right(spec.title, A4.w - M.x, A4.h - 52, 20, bold, [0.96, 0.9, 0.7]); y = A4.h - 96 - 22;
+      right(spec.title, A4.w - M.x, A4.h - 52, 20, bold, [1, 1, 1]); y = A4.h - 96 - 22;
       if (spec.meta && spec.meta.length) { for (const [k, v] of spec.meta) { text(`${k}`, M.x, y, 9.5, bold, C.muted); const lines = wrap(font, 10.5, v, W - 110); lines.forEach((ln, i) => text(ln, M.x + 100, y - i * lh(10.5), 10.5, font, C.ink)); y -= Math.max(1, lines.length) * lh(10.5) + 3; } y -= 6; rule(y + 2); y -= 12; }
     } else { text(`${biz.name || 'DS Beef'}  |  ${spec.title}`, M.x, A4.h - 28, 8.5, font, C.muted); rule(A4.h - 34); y = A4.h - 52; }
   };
@@ -5139,6 +5342,7 @@ const { preparePdf, pdfCard } = __r("ui/share.mjs");
 const { lineAmount, centsToString } = __r("engine/money.mjs");
 
 const num = (c) => rs(c, { dash: false }).replace('Rs ', '');
+const minus = (c) => (c ? `<span class="num neg">−${esc(num(c))}</span>` : `<span class="num">${esc(num(0))}</span>`);   // never "−0.00"
 const t10 = (t) => (t === null || t === undefined ? '-' : `${t < 0 ? '-' : ''}${Math.trunc(Math.abs(t) / 10)}.${Math.abs(t) % 10}%`);
 const dayName = (d, i) => `${DAYS[i]} ${Number(d.slice(8))} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(5, 7)) - 1]}`;
 const short = (d) => { const [y, mo, da] = d.split('-').map(Number); return `${da} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][mo - 1]}`; };
@@ -5150,10 +5354,11 @@ const here = () => ({ ...S.route });
 // ---------- the Weekly list ----------
 function weekly() {
   const r = S.route; if (r.screen === 'week') return hub(r.p.monday); if (r.screen === 'wstep') return step(r.p.monday, r.p.step); if (r.screen === 'legacy') return legacyDetail(r.p.id); if (r.screen === 'find') return findScreen();
-  const wk = S.wk; const run = S.mc.run(); const cutoff = run && run.cutoff; let out = '<header class="top"><h1>Weekly Data Entry</h1><small>Cash, Juice, credit sales, purchases and stock for one week at a time</small></header>';
+  const wk = S.wk; const run = S.mc.run(); const cutoff = run && run.cutoff; let out = '<header class="top"><h1>Weekly Data Entry</h1></header>';
   if (!cutoff) return `${out}${empty('Weeks appear here once the opening position is set (Migration Centre).')}`;
-  const cur = mondayOf(today()); const open = wk.mondays().filter((mon) => !wk.weekRow(mon).archived).slice(0, 3);
-  out += card('Draft in Progress', `${row('This week', `<b>${esc(rangeText(cur))}</b>`)}${row('Sales so far', m(wk.weekRow(cur).revenue))}${btn(wk.weekRow(cur).revenue ? 'Continue this week' : 'Start this week', 'openWeek', { monday: cur }, 'primary')}`, 'accent');
+  out += unsavedFigures();
+  const cur = wk.activeMonday(); const open = wk.mondays().filter((mon) => !wk.weekRow(mon).archived).slice(0, 3);
+  { const w0 = wk.weekRow(cur); const carried = wk.sheet(cur).cost.opening_stock; out += card('Draft in Progress', `${row(`<b>${esc(rangeText(cur))}</b>`, `Sales so far ${m(w0.revenue)}`)}${carried ? note(`Opening stock carried forward: ${rs(carried)}`) : ''}${btn(w0.revenue ? 'Continue this week' : 'Start this week', 'openWeek', { monday: cur }, 'primary')}`, 'accent'); }
   const older = open.filter((mon) => mon !== cur); if (older.length) out += card('Earlier weeks not yet archived', older.map((mon) => { const w = wk.weekRow(mon); return `<button class="item" data-act="openWeek" data-monday="${mon}"><div><b>Week of ${esc(niceDate(mon))}</b><small>${esc(rangeText(mon))} · Open${w.provisional ? ' · provisional' : ''}</small></div><div class="r">${m(w.revenue)}</div></button>`; }).join(''));
   out += `<div class="actions">${btn('Find an entry', 'findOpen', {}, 'ghost')} ${btn('Monthly Summary', 'go', { tab: 'reports' }, 'ghost')} ${btn('Manage Clients, Suppliers, Cuts', 'manage', {}, 'ghost')}</div>`;
   const years = wk.years(); const yr = S.weekYear && years.includes(S.weekYear) ? S.weekYear : null; const limit = S.weekLimit || 20; const page = wk.weekPage({ year: yr, limit });
@@ -5162,7 +5367,7 @@ function weekly() {
   out += page.rows.length ? page.rows.map((w) => `<button class="item" data-act="openWeek" data-monday="${w.monday}"><div><b>Week of ${esc(niceDate(w.monday))}</b><small>${esc(rangeText(w.monday))} · ${w.archived ? 'Archived' : 'Open'}${w.provisional ? ' · provisional' : ''}${w.revised ? ' · revised since archived' : ''}${w.part_from ? ` · part week from ${esc(short(w.part_from))}` : ''}</small></div><div class="r">${m(w.revenue)}<small>Gross profit ${esc(rs(w.gross_profit))}</small></div></button>`).join('') : empty('No weeks yet.');
   if (page.more) out += `<div class="actions">${btn(`Show more (${page.total - page.rows.length} older)`, 'weekMore', {}, 'ghost')}</div>`;
   const lg = S.mc.model() ? legacyWeekList(S.mc.model()) : []; const lgLimit = S.legacyLimit || 20;
-  if (lg.length) out += `<h2 class="sub">Old app weeks (read-only)</h2>${note('Figures from the old app, worked out the way the old app did. They are never mixed with the weeks above.')}${lg.slice(0, lgLimit).map((w) => `<button class="item legacy" data-act="openLegacyWeek" data-id="${esc(w.id)}"><div><b>${esc(niceDate(w.start))} to ${esc(niceDate(w.end))}</b><small>Legacy</small></div><div class="r">${m(w.revenue)}<small>Gross ${esc(rs(w.gross))}</small></div></button>`).join('')}${lg.length > lgLimit ? `<div class="actions">${btn(`Show more (${lg.length - lgLimit} older)`, 'legacyMore', {}, 'ghost')}</div>` : ''}`;
+  if (lg.length) out += `<h2 class="sub">Old app weeks (read only)</h2>${lg.slice(0, lgLimit).map((w) => `<button class="item legacy" data-act="openLegacyWeek" data-id="${esc(w.id)}"><div><b>${esc(niceDate(w.start))} to ${esc(niceDate(w.end))}</b><small>Legacy</small></div><div class="r">${m(w.revenue)}<small>Gross ${esc(rs(w.gross))}</small></div></button>`).join('')}${lg.length > lgLimit ? `<div class="actions">${btn(`Show more (${lg.length - lgLimit} older)`, 'legacyMore', {}, 'ghost')}</div>` : ''}`;
   return out;
 }
 ACT.weekYear = (e) => { S.weekYear = e.dataset.y || null; S.weekLimit = 20; S.render(); };
@@ -5184,8 +5389,8 @@ function hub(monday) {
   const line = (id, sub, right) => `<button class="item big" ${next(id)}><div><b>${esc(stepTitle(id))}</b><small>${sub}</small></div><div class="r">${right}</div></button>`;
   let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Week of ${esc(niceDate(monday))}</h1><small>${esc(rangeText(monday))} · ${esc(status(s))}</small></header>`;
   if (s.partial_from) out += note(`Part week. The new app starts on ${short(s.partial_from)}; the days before it stay with the old app.`);
-  if (s.archived) out += card('Archived', `${note(`Archived copy ${s.archived.n}: gross profit ${rs(s.archived.gross_profit)}. It never changes. A correction below is recorded and shown as a revision.`)}${s.revised_after_archive || s.gross_profit_change ? note(`Since archiving, cost of sales changed by ${rs(s.revised_after_archive, { sign: true })} and gross profit by ${rs(s.gross_profit_change, { sign: true })}.`, 'warn') : ''}`);
-  out += `<div class="item static"><div><b>Week dates</b><small>Monday to Sunday</small></div><div class="r">${esc(rangeText(monday))}</div></div>`;
+  if (s.archived) out += card('Archived', `${note(`Archived copy ${s.archived.n}: gross profit ${rs(s.archived.gross_profit)}. Corrections made now are recorded as a revision.`)}${s.revised_after_archive || s.gross_profit_change ? note(`Since archiving, cost of sales changed by ${rs(s.revised_after_archive, { sign: true })} and gross profit by ${rs(s.gross_profit_change, { sign: true })}.`, 'warn') : ''}`);
+  out += `<div class="item static"><div><b>Week dates</b></div><div class="r">${esc(rangeText(monday))}</div></div>`;
   out += line('cash', `${s.days.filter((d) => d.cash).length} of 7 days entered`, m(s.cash));
   out += line('juice', `Juice ${m(s.juice)}${s.cheque ? ` · cheque / transfer ${m(s.cheque)}` : ''}`, m(s.juice + s.cheque));
   out += line('credit', `${s.days.reduce((a, d) => a + d.credit.length, 0)} entries · ${s.credit_by_client.length} customer(s)`, m(s.credit));
@@ -5232,40 +5437,75 @@ ACT.editEntry = safe(async (e) => {
 ACT.addEntry = (e) => { const id = e.dataset.form; const preset = e.dataset.preset ? JSON.parse(e.dataset.preset) : {}; ACT.openForm({ dataset: { form: id, preset: JSON.stringify(preset) } }); if (S.form) S.form.returnTo = true; };
 
 // ---------- Cash Sales / Juice: seven days at once ----------
-const gridInit = (kind, monday, s) => ({ kind, monday, values: Object.fromEntries(s.days.map((d) => [d.date, d[kind] ? centsToString(d[kind].amount) : ''])), saved: Object.fromEntries(s.days.map((d) => [d.date, d[kind] ? d[kind].amount : null])), intent: newId(), status: 'idle', errors: {}, confirm: [], ask: null });
+// Figures typed on Cash or Juice that the books do not hold (the app was closed, or a save failed). Shown on Home and the weekly list until they are saved.
+function unsavedFigures() {
+  if (!S.wk) return ''; const rows = []; for (const d of S.wk.gridDrafts()) for (const [date, text] of Object.entries(d.values)) { const p = parseMoney(String(text)); rows.push({ kind: d.kind, monday: d.monday, date, text: p.ok ? rs(p.cents) : String(text) }); }
+  if (!rows.length) return '';
+  return card('Figures not saved yet', `<ul class="warn">${rows.map((r) => `<li>${r.kind === 'cash' ? 'Cash' : 'Juice'}, ${esc(niceDate(r.date))}: <b>${esc(r.text)}</b> <button class="linkbtn" data-act="openStep" data-monday="${r.monday}" data-step="${r.kind}">Open and save</button></li>`).join('')}</ul>${note('You typed these, but they are not in the books yet. Opening the screen saves them again.')}`, 'accent');
+}
+const gridInit = (kind, monday, s) => {
+  const G = { kind, monday, values: Object.fromEntries(s.days.map((d) => [d.date, d[kind] ? centsToString(d[kind].amount) : ''])), saved: Object.fromEntries(s.days.map((d) => [d.date, d[kind] ? d[kind].amount : null])), errors: {}, confirm: [], neg: null, timers: {}, active: 0, chain: Promise.resolve(), restored: new Set(), draftTimer: null };
+  // Figures typed earlier that never reached the books (the app was closed, or a save failed) come back into their boxes and are saved again.
+  const dr = S.wk.gridDraft(kind, monday); if (dr) { for (const [date, text] of Object.entries(dr.values)) { const day = s.days.find((x) => x.date === date); if (!day || day.before_cutoff) continue; const p = parseMoney(String(text)); const saved = G.saved[date]; if (p.ok && p.cents >= 0 && (saved === p.cents || (p.cents === 0 && saved === null))) continue; G.values[date] = text; G.restored.add(date); } if (Object.keys(unsavedOf(G)).length !== Object.keys(dr.values).length) S.wk.setGridDraft(kind, monday, unsavedOf(G)); }
+  return G;
+};
+// The typed figures that the books do not hold yet, as { date: text }.
+const unsavedOf = (G) => { const o = {}; for (const [d, v] of Object.entries(G.values)) { const t = String(v ?? '').trim(); if (!t) continue; const p = parseMoney(t); if (p.ok && p.cents >= 0) { const saved = G.saved[d]; if (saved === p.cents || (p.cents === 0 && saved === null)) continue; } o[d] = t; } return o; };
+const draftSoon = (G, now = false) => { clearTimeout(G.draftTimer); const run = () => S.wk.setGridDraft(G.kind, G.monday, unsavedOf(G)); if (now) return run(); G.draftTimer = setTimeout(run, 250); return null; };
+// The note beside a day is remembered with the grid, so a redraw of the screen (after any change in the books) never wipes a 'Not saved' warning.
+const gridMark = (date, text, kind = '') => { if (S.grid) (S.grid.marks || (S.grid.marks = {}))[date] = [text, kind]; const n = document.getElementById(`gs-${date}`); if (n) { n.textContent = text; n.className = `gstate ${kind}`; } };
+const gridTop = (text, kind = '') => { const n = document.getElementById('gridState'); if (n) { n.textContent = text; n.className = `gstate ${kind}`; } };
+const markHtml = (G, date) => { const m = G.marks && G.marks[date]; const text = m ? m[0] : G.saved[date] !== null ? 'Saved' : ''; const kind = m ? m[1] : G.saved[date] !== null ? 'ok' : ''; return `<small id="gs-${date}" class="gstate ${kind}">${esc(text)}</small>`; };
 function gridBlock(kind, s, monday, title) {
   if (!S.grid || S.grid.kind !== kind || S.grid.monday !== monday) S.grid = gridInit(kind, monday, s); const G = S.grid; let total = 0;
   const rows = s.days.map((d, i) => {
     const v = G.values[d.date] ?? ''; const p = parseMoney(v); if (p.ok) total += p.cents; const err = G.errors[d.date] ? `<span class="err">${esc(G.errors[d.date])}</span>` : '';
     if (d.before_cutoff) return `<div class="dayrow off"><span>${esc(dayName(d.date, i))}</span><small>old app</small></div>`;
-    return `<div class="dayrow"><label for="g-${d.date}">${esc(dayName(d.date, i))}${G.saved[d.date] !== null ? ' <small>saved</small>' : ''}</label><input id="g-${d.date}" data-in="gridIn" data-date="${d.date}" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(v)}">${err}</div>`;
+    return `<div class="dayrow"><label for="g-${d.date}">${esc(dayName(d.date, i))}</label><div class="fld"><input id="g-${d.date}" data-in="gridIn" data-chg="gridBlur" data-date="${d.date}" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(v)}">${markHtml(G, d.date)}</div>${err}</div>`;
   }).join('');
-  let ask = ''; if (G.neg) ask = card('Below zero', `${note(esc(G.neg.message))}${btn('Yes, record it anyway', 'gridForce', {}, 'primary')} ${btn('No, go back', 'gridNo', {}, 'quiet')}`, 'accent'); else if (G.ask) ask = card('Check before saving', `${G.ask.changes.map((c) => `<div class="row"><span>${esc(c.label)}</span><b>${c.action === 'cancel' ? `Remove ${esc(rs(c.from))}` : c.action === 'change' ? `${esc(rs(c.from))} → ${esc(rs(c.to))}` : `Add ${esc(rs(c.to))}`}</b></div>`).join('')}${G.ask.unchanged ? note(`${G.ask.unchanged} day(s) already saved with the same figure stay as they are.`) : ''}${note('A changed day is corrected, not added a second time. The earlier figure stays in its history.')}${btn('Yes, save these', 'gridGo', {}, 'primary')} ${btn('No, go back', 'gridNo', {}, 'quiet')}`, 'accent');
-  const result = G.result ? card('Saved', `${G.result.map((r) => `<p class="ok">${esc(r)}</p>`).join('')}`) : '';
-  return `${result}${card(esc(title), `${rows}<div class="row total"><span>Total for the week</span><b id="gridTotal" class="num">${esc(rs(total))}</b></div>`)}${ask}${G.ask || G.neg ? '' : `<div class="actions sticky">${btn(G.status === 'saving' ? 'Saving…' : 'Save', 'gridSave', {}, `primary ${G.status === 'saving' ? 'disabled' : ''}`)}</div>`}`;
+  if (G.restored.size && !G.restoring) { G.restoring = true; const dates = [...G.restored]; G.restored = new Set(); G.restoredNote = true; setTimeout(() => { if (S.grid === G) for (const d of dates) { gridMark(d, 'Restoring…'); ACT.gridFlushDay(d, true); } }, 80); }
+  const ask = G.neg ? card('Below zero', `${note(esc(G.neg.message))}${btn('Yes, record it anyway', 'gridForce', {}, 'primary')} ${btn('No, go back', 'gridNo', {}, 'quiet')}`, 'accent') : '';
+  return `${card(`${esc(title)} <span id="gridState" class="gstate" role="status" aria-live="polite"></span>`, `${rows}<div class="row total"><span>Total for the week</span><b id="gridTotal" class="num">${esc(rs(total))}</b></div>${G.restoredNote ? note('Figures you typed earlier that were not saved have been brought back, and are being saved now.', 'warn') : ''}${note('Each figure saves by itself. Typing a new figure corrects the day; it is never added twice. Type 0 to remove a day.')}`)}${ask}`;
 }
-ACT.gridIn = (el) => { const G = S.grid; if (!G) return; G.values[el.dataset.date] = el.value; delete G.errors[el.dataset.date]; G.ask = null; G.result = null; if (G.status !== 'idle') { G.status = 'idle'; G.intent = newId(); } let t = 0; for (const v of Object.values(G.values)) { const p = parseMoney(v); if (p.ok) t += p.cents; } const n = document.getElementById('gridTotal'); if (n) n.textContent = rs(t); };
-ACT.gridSave = safe(async () => {
-  const G = S.grid; if (!G || G.status === 'saving') return; const pv = S.wk.gridPreview(G.kind, G.monday, G.values, { cancelEmpty: true });
-  if (Object.keys(pv.errors).length) { G.errors = pv.errors; S.render(); return; } if (!pv.changes.length) { G.result = ['Nothing to save. Every figure is already saved as shown.']; S.render(); return; }
-  if (pv.changes.some((c) => c.action !== 'add')) { G.ask = pv; S.render(); window.scrollTo(0, document.body.scrollHeight); return; } await ACT.gridGo();
-});
-ACT.gridGo = safe(async () => {
-  const G = S.grid; if (!G || G.status === 'saving') return; G.status = 'saving'; G.ask = null; S.render(); let r;
-  try { r = await S.wk.saveGrid(G.kind, G.monday, G.values, { intent: G.intent, cancelEmpty: true, confirm: G.confirm }); } catch (e) { G.status = 'idle'; S.render(); throw e; }
-  if (r.status === 'invalid') { G.errors = r.errors; G.status = 'idle'; S.render(); return; }
-  if (r.status === 'needs_confirmation') { G.status = 'idle'; G.intent = newId(); G.neg = r; S.render(); return; }
-  if (r.status === 'refused') { G.status = 'idle'; G.intent = newId(); G.errors = {}; toast(r.message, 'err'); S.render(); return; }
-  const lines = (r.summary || []).filter((x) => x.action !== 'same').map((x) => `${x.label}: ${x.action === 'add' ? `added ${rs(x.to)}` : x.action === 'change' ? `changed from ${rs(x.from)} to ${rs(x.to)}` : `removed ${rs(x.from)}`}`); if (r.unchanged && r.unchanged.length) lines.push(`${r.unchanged.length} day(s) were already saved with the same figure and were left alone.`);
-  const kind = G.kind; const mon = G.monday; S.grid = null; S.grid = gridInit(kind, mon, S.wk.sheet(mon)); S.grid.result = lines.length ? lines : ['Saved.']; S.render();
-});
-ACT.gridNo = () => { if (S.grid) { S.grid.ask = null; S.grid.neg = null; S.render(); } };
-ACT.gridForce = () => { const G = S.grid; if (!G || !G.neg) return; G.confirm = [...G.confirm, String(G.neg.account)]; G.neg = null; return ACT.gridGo(); };
-const cashStep = (s, monday) => `${note('Type each day\'s cash total. A day already saved is shown and can be corrected here; only what changed is saved.')}${gridBlock('cash', s, monday, 'Cash sales, day by day')}`;
+const gridSum = (G) => { let t = 0; for (const v of Object.values(G.values)) { const p = parseMoney(v); if (p.ok) t += p.cents; } return t; };
+ACT.gridIn = (el) => {
+  const G = S.grid; if (!G) return; const d = el.dataset.date; G.values[d] = el.value; delete G.errors[d]; const err = el.closest('.dayrow') && el.closest('.dayrow').querySelector('span.err'); if (err) err.remove();
+  const n = document.getElementById('gridTotal'); if (n) n.textContent = rs(gridSum(G)); clearTimeout(G.timers[d]); const t = String(el.value).trim(); const p = parseMoney(t);
+  if (!t) { gridMark(d, G.saved[d] !== null ? 'Saved' : '', G.saved[d] !== null ? 'ok' : ''); return; }
+  if (p.ok && p.cents >= 0) { gridMark(d, 'Typing…'); G.timers[d] = setTimeout(() => ACT.gridFlushDay(d), 1400); } else gridMark(d, '');
+  draftSoon(G, true);   // written at once: a figure is on disk before the next tap, not 250 ms later
+};
+ACT.gridBlur = (el) => ACT.gridFlushDay(el.dataset.date, true);
+// Saves one day. Only that day is sent; an empty or half-typed field creates nothing; a changed day is corrected, never added again. Saves of one grid run one after the other,
+// so quick typing across several days, or a blur arriving while a timer fires, can neither skip a day nor save it twice.
+ACT.gridFlushDay = (date, blur = false) => { const G = S.grid; if (!G) return Promise.resolve(); clearTimeout(G.timers[date]); G.active++; G.chain = G.chain.then(() => gridSaveDay(G, date, blur)).catch(() => {}).then(() => { G.active--; }); return G.chain; };
+async function gridSaveDay(G, date, blur) {
+  const live = () => S.grid === G; const mark = (...a) => { if (live()) gridMark(...a); }; const top = (...a) => { if (live()) gridTop(...a); };
+  const t = String(G.values[date] ?? '').trim(); const saved = G.saved[date];
+  if (!t) { if (saved !== null && blur) mark(date, 'Saved figure kept (type 0 to remove)', 'warn'); return; }
+  const p = parseMoney(t); if (!p.ok || p.cents < 0) { if (blur) { G.errors[date] = 'Enter an amount such as 1250 or 1250.50'; mark(date, 'Not saved', 'err'); const row = live() && document.getElementById(`g-${date}`); if (row && !row.parentElement.parentElement.querySelector('span.err')) row.parentElement.insertAdjacentHTML('afterend', `<span class="err">${esc(G.errors[date])}</span>`); } return; }
+  if (saved === p.cents || (p.cents === 0 && saved === null)) { mark(date, saved !== null ? 'Saved' : '', saved !== null ? 'ok' : ''); return; }
+  mark(date, 'Saving…'); top('Saving…'); let r;
+  try { r = await S.wk.saveGrid(G.kind, G.monday, { [date]: t }, { intent: newId(), cancelEmpty: p.cents === 0, confirm: G.confirm }); } catch (e) { r = { status: 'error', message: e.message || String(e) }; }
+  if (r.status === 'saved') { const st = (r.summary || [])[0]; G.saved[date] = p.cents === 0 ? null : p.cents; if (p.cents === 0 && String(G.values[date] ?? '').trim() === t) G.values[date] = ''; mark(date, p.cents === 0 ? 'Removed' : st && st.action === 'change' ? `Saved (was ${rs(st.from)})` : 'Saved', 'ok'); top('Saved ✓', 'ok'); setTimeout(() => { if (live()) gridTop(''); }, 2500); if (p.cents === 0 && live()) { const i = document.getElementById(`g-${date}`); if (i && !i.value.trim()) i.value = ''; } }
+  else if (r.status === 'needs_confirmation') { G.neg = { ...r, date }; top(''); if (live()) S.render(); }
+  else if (r.status === 'invalid') { G.errors[date] = (r.errors && r.errors[date]) || 'Not saved'; mark(date, 'Not saved', 'err'); top('Not saved', 'err'); }
+  else { mark(date, 'Not saved', 'err'); top('Not saved', 'err'); toast(`${G.kind === 'cash' ? 'Cash' : 'Juice'} for ${niceDate(date)} was not saved. The figure is kept; open it again to save it.`, 'err'); }
+  await draftSoon(G, true);
+}
+// Anything the owner was typing is saved before the screen changes or the app goes to the background.
+S.flushGrid = () => {
+  const G = S.grid; if (!G) return; const dates = Object.keys(unsavedOf(G)); if (!dates.length && !G.active) return;
+  clearTimeout(G.draftTimer); S.wk.setGridDraft(G.kind, G.monday, unsavedOf(G)); for (const d of dates) ACT.gridFlushDay(d, true);
+  return G.chain.then(() => !G.neg);   // false: a figure below zero is waiting for the owner's answer, so the screen stays where it is
+};
+ACT.gridNo = () => { const G = S.grid; if (!G || !G.neg) return; const d = G.neg.date; G.values[d] = G.saved[d] !== null ? centsToString(G.saved[d]) : ''; G.neg = null; draftSoon(G, true); S.render(); };
+ACT.gridForce = () => { const G = S.grid; if (!G || !G.neg) return; const d = G.neg.date; G.confirm = [...G.confirm, String(G.neg.account)]; G.neg = null; S.render(); return ACT.gridFlushDay(d, true); };
+const cashStep = (s, monday) => gridBlock('cash', s, monday, 'Cash sales');
 function juiceStep(s, monday) {
   const ch = s.days.flatMap((d, i) => d.cheques.map((c) => ({ ...c, date: d.date, i })));
   const list = ch.length ? ch.map((c) => `<div class="entry"><div class="row"><span><b>${esc(dayName(c.date, c.i))}</b>${c.ref ? ` · ${esc(c.ref)}` : ''}</span><b>${m(c.amount)}</b></div>${entryTools(c.txn)}</div>`).join('') + row('Cheque / Bank Transfer total', m(s.cheque), 'total') : empty('No cheque or bank transfer sales this week.');
-  return `${note('Juice (MCB) is what customers paid through Juice. It reaches the bank only when you record the transfer.')}${gridBlock('juice', s, monday, 'Juice (MCB), day by day')}${card('Cheque / Bank Transfer', `${list}${btn('+ Add cheque / transfer', 'addEntry', { form: 'cheque_sale', preset: JSON.stringify({ date: defDate(s) }) }, 'ghost')}`)}`;
+  return `${gridBlock('juice', s, monday, 'Juice (MCB)')}${card('Cheque / bank transfer', `${list}${btn('+ Add cheque / transfer', 'addEntry', { form: 'cheque_sale', preset: JSON.stringify({ date: defDate(s) }) }, 'ghost')}`)}`;
 }
 const defDate = (s) => { const t = s.today; const ok = s.days.filter((d) => !d.before_cutoff); return ok.find((d) => d.date === t) ? t : (ok.find((d) => !d.future) ? ok.filter((d) => !d.future).at(-1).date : ok[0].date); };
 
@@ -5274,17 +5514,28 @@ function creditStep(s, monday) {
   const pick = S.creditDay && s.days.some((d) => d.date === S.creditDay) ? S.creditDay : defDate(s); const di = s.days.findIndex((d) => d.date === pick); const day = s.days[di];
   const tabs = `<div class="seg days">${s.days.map((d, i) => `<button class="${d.date === pick ? 'on' : ''}" data-act="creditDay" data-d="${d.date}" ${d.before_cutoff ? 'disabled' : ''}>${DAYS[i]}${d.credit.length ? ` <small>${d.credit.length}</small>` : ''}</button>`).join('')}</div>`;
   const sub = day.credit.reduce((a, c) => a + c.amount, 0);
-  const list = day.credit.length ? day.credit.map((c) => `<div class="entry"><div class="row"><span><b>${esc(c.customer_name)}</b>${c.on_stock ? ' <span class="chip zero">On Stock (Dry Aged)</span>' : ''}${c.rule === 'R16' ? ' <span class="chip confirmed">Dadai</span>' : ''}</span><b>${m(c.amount)}</b></div>${linesTable(c.lines)}${entryTools(c.txn)}</div>`).join('') + row(`${esc(DAYS[di])} subtotal`, m(sub), 'total') : empty(`No credit sales on ${dayName(day.date, di)}.`);
-  const byClient = s.credit_by_client.length ? card('Credit by Client', s.credit_by_client.map((c) => row(esc(c.name), m(c.amount))).join('') + row('Total credit sales', m(s.credit), 'total')) : '';
-  return `${tabs}${card(esc(dayName(day.date, di)), `${list}${btn('+ Add credit sale', 'addEntry', { form: 'credit_sale', preset: JSON.stringify({ date: day.date }) }, 'primary')}`)}${byClient}`;
+  const detail = (ls) => (ls || []).map((l) => `${esc(l.cut || l.category)}${l.description && !l.grams ? ` ${esc(l.description)}` : ''}${l.grams ? ` · ${esc(kgText(l.grams))}` : ''}${l.rate ? ` @ Rs ${esc(num(l.rate))}` : ''}`).join('<br>');
+  const rows = day.credit.map((c) => `<div class="erow"><div class="einfo"><div class="ename">${esc(c.customer_name)}${c.on_stock ? ' <span class="chip zero">ON STOCK</span>' : ''}${c.rule === 'R16' ? ' <span class="chip confirmed">Dadai</span>' : ''}</div><div class="edetail">${detail(c.lines)}</div></div><div class="eamt num">${esc(num(c.amount))}</div><div class="eact">${btn('Edit', 'editEntry', { id: c.txn }, 'quiet small')}${btn('×', 'cancelAsk', { id: c.txn }, 'quiet small x')}${btn('History', 'historyShow', { id: c.txn }, 'linkish')}</div></div>`).join('');
+  const dayHead = `<div class="dayhead"><b>${esc(dayName(day.date, di))}</b>${day.credit.length ? `<span class="badge">${day.credit.length}</span>` : ''}</div>`;
+  const body = day.credit.length ? `${rows}<div class="daytotal">Day total <b class="num">${esc(rs(sub))}</b></div>` : `<div class="empty">No credit sales on this day</div>`;
+  const week = `<div class="row total"><span>Total credit (week)</span><b>${m(s.credit)}</b></div>`;
+  const byClient = s.credit_by_client.length ? card('Credit by client', s.credit_by_client.map((c) => row(esc(c.name), m(c.amount))).join('') + week) : '';
+  return `${tabs}${card(dayHead, `${body}${btn('+ Add credit sale', 'addEntry', { form: 'credit_sale', preset: JSON.stringify({ date: day.date }) }, 'primary')}`)}${byClient}`;
 }
 ACT.creditDay = (e) => { S.creditDay = e.dataset.d; S.render(); };
 const linesTable = (ls) => (ls && ls.length ? `<table class="grid mini"><tr><th>Product / Cut</th><th>Qty kg</th><th>Rate</th><th>Amount</th></tr>${ls.map((l) => `<tr><td>${esc(l.cut || l.category)}${l.description && !l.grams ? ` <small>${esc(l.description)}</small>` : ''}</td><td>${l.grams ? kgText(l.grams).replace(' kg', '') : ''}</td><td>${l.rate ? num(l.rate) : ''}</td><td>${num(l.amount)}</td></tr>`).join('')}</table>` : '');
 
 // ---------- Purchases / COS ----------
+// Offals owed on a carcass: say whether it is already taken off the bill, and whether the supplier's credit note has been matched to it.
+function offalsStatus(p, sp) {
+  return (p.entitlements || []).filter((e) => e.kind === 'owed').map((e) => { const st = S.ops.offalsState(e.id); if (!st) return ''; const done = st.confirmed;
+    const text = done ? `Offals confirmed by the supplier's credit note${done.ref ? ` ${esc(done.ref)}` : ''}. Not taken off twice.` : st.status === 'deducted' ? 'Offals already taken off the supplier bill. Credit note not received yet.' : st.status === 'open' ? 'Offals not yet taken off. The credit note will do it, once.' : esc(st.status);
+    const act = !done && ['deducted', 'open'].includes(st.status) ? btn('Credit note received', 'addEntry', { form: 'offals_owed', preset: JSON.stringify({ supplier: sp.supplier, entitlement: e.id, amount: centsToString(st.value) }) }, 'quiet small') : '';
+    return `<div class="row small"><span class="${done ? 'ok' : ''}">${text}</span></div>${act}`; }).join('');
+}
 function purchasesStep(s, monday) {
   const c = s.cost; const bySup = s.purchases_by_supplier;
-  const blocks = bySup.length ? bySup.map((sp) => `<h3>${esc(sp.name)}${sp.entries.some((e) => e.via_socovia) ? ' <span class="chip confirmed">through Socovia</span>' : ''}</h3>${sp.entries.map((p) => `<div class="entry"><div class="row"><span><b>${esc(short(p.date))}</b>${p.invoice_number ? ` · ${esc(p.invoice_number)}` : ''}${p.paid_method ? ` · paid ${esc(p.paid_method)}` : ''}</span><b>${m(p.amount)}</b></div>${linesTable(p.lines)}${p.offals.length ? p.offals.map((o) => `<div class="row small"><span>Offals ${o.kind === 'supplied' ? 'supplied' : 'owed'} (tariff)</span><span>${esc(o.kind === 'supplied' ? '+' : '−')}${num(o.value)}</span></div>`).join('') : ''}${entryTools(p.txn)}</div>`).join('')}${s.credits.filter((x) => x.supplier === sp.supplier).map((x) => `<div class="entry"><div class="row"><span><b>${esc(short(x.date))}</b> · ${x.offals_owed ? 'Offals Owed (Credit Note)' : 'Credit note'}${x.item ? ` · ${esc(x.item)}` : ''}${x.kg ? ` · ${esc(x.kg)} kg` : ''}</span><b class="num neg">−${esc(num(x.amount))}</b></div>${entryTools(x.txn)}</div>`).join('')}`).join('') : empty('No purchases this week.');
+  const blocks = bySup.length ? bySup.map((sp) => `<h3>${esc(sp.name)}${sp.entries.some((e) => e.via_socovia) ? ' <span class="chip confirmed">through Socovia</span>' : ''}</h3>${sp.entries.map((p) => `<div class="entry"><div class="row"><span><b>${esc(short(p.date))}</b>${p.invoice_number ? ` · ${esc(p.invoice_number)}` : ''}${p.paid_method ? ` · paid ${esc(p.paid_method)}` : ''}</span><b>${m(p.amount)}</b></div>${linesTable(p.lines)}${p.offals.length ? p.offals.map((o) => `<div class="row small"><span>Offals ${o.kind === 'supplied' ? 'supplied' : 'owed'} (tariff)</span><span>${esc(o.kind === 'supplied' ? '+' : '−')}${num(o.value)}</span></div>`).join('') : ''}${offalsStatus(p, sp)}${entryTools(p.txn)}</div>`).join('')}${s.credits.filter((x) => x.supplier === sp.supplier).map((x) => `<div class="entry"><div class="row"><span><b>${esc(short(x.date))}</b> · ${x.offals_owed ? 'Offals Owed (Credit Note)' : 'Credit note'}${x.item ? ` · ${esc(x.item)}` : ''}${x.kg ? ` · ${esc(x.kg)} kg` : ''}</span><b class="num neg">−${esc(num(x.amount))}</b></div>${entryTools(x.txn)}</div>`).join('')}`).join('') : empty('No purchases this week.');
   const totals = `${row('Purchases (Gross)', m(c.gross_purchases))}${c.offals_supplied ? row('Offals supplied (added)', m(c.offals_supplied)) : ''}${c.offals_owed ? row('Offals Owed (Credit Note)', `<span class="num neg">−${esc(num(c.offals_owed))}</span>`) : ''}${c.credit_notes ? row('Credit notes', `<span class="num neg">−${esc(num(c.credit_notes))}</span>`) : ''}${row('Net Purchases', m(c.net_purchases), 'total')}${s.indicators.kg_grams ? row('Beef bought', kgText(s.indicators.kg_grams)) : ''}`;
   return `${card('Purchases from suppliers', blocks)}<div class="actions">${btn('+ Add purchase', 'addEntry', { form: 'purchase', preset: JSON.stringify({ date: defDate(s) }) }, 'primary')} ${btn('+ Offals Owed (Credit Note)', 'addEntry', { form: 'offals_owed', preset: JSON.stringify({ date: defDate(s) }) }, 'ghost')} ${btn('+ Credit note from supplier', 'addEntry', { form: 'supplier_credit', preset: JSON.stringify({ date: defDate(s) }) }, 'quiet')}</div>${card('Totals', totals)}${s.awaiting_invoice.length ? note(`${s.awaiting_invoice.length} purchase(s) still waiting for the supplier's invoice, so the cost of sales may change.`, 'warn') : ''}`;
 }
@@ -5323,19 +5574,21 @@ ACT.closingNone = () => closingRun(true);
 // ---------- Review ----------
 function reviewStep(s, monday) {
   const c = s.cost; const chk = S.wk.archiveChecks(monday);
-  let out = card('Week Summary', `${row('Week', esc(rangeText(monday)))}${row('Status', esc(status(s)))}${s.provisional ? note(s.closing.state === 'not_counted' ? 'Provisional: closing stock has not been counted.' : 'Provisional: a supplier invoice is still awaited, so the cost of sales may change.', 'warn') : ''}`);
+  let out = card('Week Summary', `${row('Status', esc(status(s)))}${s.provisional ? note(s.closing.state === 'not_counted' ? 'Provisional: closing stock has not been counted.' : 'Provisional: a supplier invoice is still awaited, so the cost of sales may change.', 'warn') : ''}`);
   out += card('Revenue', `${row('Cash', m(s.cash))}${row('Juice (MCB)', m(s.juice))}${row('Credit', m(s.credit))}${row('Cheque / Transfer', m(s.cheque))}${row('Total Revenue', m(s.revenue), 'total')}`);
   if (s.revenue) out += card('Revenue Channels', `<table class="grid"><tr><th>Channel</th><th>Amount</th><th>%</th></tr>${s.channels.map((x) => `<tr><td>${esc(x.label)}</td><td>${num(x.amount)}</td><td>${esc(t10(x.pct_tenths))}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${num(s.revenue)}</td><td>100.0%</td></tr></table>${s.pct_rounding_tenths ? note(`Rounding difference: ${t10(s.pct_rounding_tenths)}. The shares are rounded to one decimal.`) : ''}`);
   if (s.credit_by_client.length) out += card('Credit by Client', s.credit_by_client.map((x) => row(esc(x.name), m(x.amount))).join('') + row('Total', m(s.credit), 'total'));
   out += card('Cost of Sales', `${row('Purchases (Gross)', m(c.gross_purchases))}${c.offals_supplied ? row('+ Offals supplied', m(c.offals_supplied)) : ''}${c.offals_owed ? row('− Offals Owed', m(c.offals_owed)) : ''}${c.credit_notes ? row('− Credit notes', m(c.credit_notes)) : ''}${row('Net Purchases', m(c.net_purchases), 'total')}${row('+ Opening Stock', m(c.opening_stock))}${row(s.closing.state === 'not_counted' ? '− Closing Stock <small>(not counted yet)</small>' : '− Closing Stock', m(c.closing_stock))}${c.other ? row('Other cost adjustments', mSigned(c.other)) : ''}${row('Real COS', m(c.cost_of_sales), 'total')}`);
   out += card('Profit and Loss', `${row('Gross Profit', mSigned(s.gross_profit), 'total')}${row('GP Margin', esc(t10(s.margin_tenths)))}${s.previous ? row('Previous week', `${esc(rs(s.previous.gross_profit))} <small>on sales ${esc(rs(s.previous.revenue))}</small>`) : ''}${s.previous && s.previous.four_week_avg_gross_profit !== null ? row(`Average of the last ${s.previous.weeks_averaged} week(s)`, esc(rs(s.previous.four_week_avg_gross_profit))) : ''}${s.warnings.map((w) => note(esc(w.message), 'warn')).join('')}${note('Weekly gross profit only. Overheads, salaries, interest, depreciation and personal spending are not in it; see Reports for the whole business.')}`);
-  const ind = s.indicators; if (ind.kg_grams) out += card('Weekly statistics (from purchases)', `${note(ind.basis)}${row('Beef bought', kgText(ind.kg_grams))}${row('Cost per kg (gross)', ind.cost_per_kg_gross !== null ? esc(rs(ind.cost_per_kg_gross)) : '-')}${row('Cost per kg (net of offals and credits)', ind.cost_per_kg_net !== null ? esc(rs(ind.cost_per_kg_net)) : '-')}${row('Revenue per kg bought', ind.revenue_per_kg !== null ? esc(rs(ind.revenue_per_kg)) : '-')}${row('Gross profit per kg bought', ind.gross_profit_per_kg !== null ? esc(rs(ind.gross_profit_per_kg)) : '-')}${row('Purchases as a share of sales', esc(t10(ind.purchases_pct_tenths)))}`);
-  const f = s.cash_flow; out += card('Cash Flow Summary', `${row('Cash sales', m(f.cash_collected))}${row('Paid to Suppliers (cash)', `<span class="num neg">−${esc(num(f.paid_to_suppliers_from_till))}</span>`)}${row('Cash Remaining', mSigned(f.cash_remaining), 'total')}${row('+ Juice', m(f.juice))}${row('TO DEPOSIT IN BANK', mSigned(f.to_deposit), 'total')}${f.cheque ? note(`Cheque / bank transfer sales of ${rs(f.cheque)} are not included above.`) : ''}${f.deposited_this_week ? note(`Already recorded as deposited this week: ${rs(f.deposited_this_week)}.`) : ''}`);
+  const ind = s.indicators; if (ind.kg_grams) out += card('Purchase statistics', `${note(ind.basis)}${row('Gross purchases', m(ind.gross_purchases))}${row('Net purchases (after offals and credit notes)', m(ind.net_purchases))}${row('Beef bought', kgText(ind.kg_grams))}${row('Cost per kg bought (gross)', ind.cost_per_kg_gross !== null ? esc(rs(ind.cost_per_kg_gross)) : '-')}${row('Cost per kg bought (net)', ind.cost_per_kg_net !== null ? esc(rs(ind.cost_per_kg_net)) : '-')}${row('Sales per kg bought', ind.revenue_per_kg !== null ? esc(rs(ind.revenue_per_kg)) : '-')}${row('Gross profit per kg bought', ind.gross_profit_per_kg !== null ? esc(rs(ind.gross_profit_per_kg)) : '-')}${row('Gross purchases as a share of sales', esc(t10(ind.purchases_pct_tenths)))}${ind.net_purchases_pct_tenths !== undefined ? row('Net purchases as a share of sales', esc(t10(ind.net_purchases_pct_tenths))) : ''}`);
+  const f = s.cash_flow; out += card('Cash Flow Summary', `${row('Cash sales', m(f.cash_collected))}${f.paid_to_suppliers_from_till ? row('Paid to suppliers from the till', minus(f.paid_to_suppliers_from_till)) : ''}${row('Cash left from the week', mSigned(f.cash_remaining))}${row('Juice received', m(f.juice))}${row('Money from this week', mSigned(f.money_from_week), 'total')}${f.already_moved ? row('Already deposited or transferred', minus(f.already_moved)) : ''}${f.other_changes ? row('Withdrawals, expenses and other changes', mSigned(f.other_changes)) : ''}${row('TO DEPOSIT IN BANK', m(f.to_deposit), 'total')}${f.other_changes ? note('This is what is really in the till and the Juice account on that date. It differs from the week\'s takings by the withdrawals, expenses, payments and opening balances listed under Money held.') : ''}${f.negative.map((n) => note(`The ${n.what === 'till' ? 'till' : 'Juice account'} shows ${rs(n.amount)}, below zero. It is not counted as money to deposit. Check the cash entries.`, 'warn')).join('')}${f.cheque ? note(`Cheque and bank transfer sales of ${rs(f.cheque)} are not included.`) : ''}`) + card(`Money held on ${esc(niceDate(f.funds_as_of))}`, `${walkRows(f.till, 'In the till at the start of the week', 'Cash in the till')}${walkRows(f.juice_account, 'In the Juice account at the start of the week', 'Juice funds')}${row('Bank', mSigned(f.bank_now), 'total')}`);
   out += card(chk.issues.length ? `${chk.issues.length} Issue${chk.issues.length > 1 ? 's' : ''} Found` : 'No issues found', chk.issues.length ? `<ul class="warn">${chk.issues.map((i) => `<li>${esc(i.text)}${i.fix ? ` <button class="linkbtn" data-act="openStep" data-monday="${monday}" data-step="${i.fix}">Fix</button>` : ''}</li>`).join('')}</ul>${note('Issues do not stop you. They are shown so you can check before archiving.')}` : note('Everything needed to archive this week is in.', 'ok'), chk.issues.length ? 'accent' : '');
   out += `<div class="actions">${btn('Archive & New Week', 'archiveStart', { monday }, 'primary')} ${btn(S.busyPdf ? 'Making PDF…' : 'Weekly report PDF', 'pdfWeekly', { monday }, `ghost ${S.busyPdf ? 'disabled' : ''}`)} ${btn('Profit and cash', 'go', { tab: 'reports', screen: 'bridge', p: JSON.stringify({ from: monday, to: addDays(monday, 6) }) }, 'ghost')}</div>${archivePanel(monday)}`;
   return out;
 }
 
+// One money account for the week: where it stood at the start, each kind of movement, and where it stands. Nothing is shown for a quiet account.
+const walkRows = (a, startLabel, nowLabel) => (a.start === 0 && !a.rows.length ? '' : `${a.start !== 0 || a.rows.length ? row(startLabel, mSigned(a.start)) : ''}${a.rows.map((r) => row(r.label, mSigned(r.amount))).join('')}`) + row(nowLabel, mSigned(a.now), 'total');
 ACT.pdfWeekly = safe(async (e) => { S.busyPdf = true; S.render(); try { await preparePdf(weeklyDoc(S.wk.sheet(e.dataset.monday), S.lists.business())); } finally { S.busyPdf = false; S.render(); } });
 
 // ---------- Archive & New Week ----------
@@ -5351,7 +5604,7 @@ ACT.archiveStock = (el) => { if (el.value === 'enter') { const mon = S.archive.m
 ACT.archiveGo = safe(async () => {
   const A = S.archive; if (!A || A.busy) return; A.busy = true; S.render(); let r;
   try { r = await S.wk.archive(A.monday, { intent: A.intent, stock: A.stock }); } catch (e) { A.busy = false; S.render(); throw e; }
-  A.busy = false; if (r.status === 'archived') { S.archive = null; toast(`Archived${r.archive.provisional ? ' as provisional' : ''}. Next week is ready.`); S.back = []; S.route = { tab: 'weekly', screen: null, p: {} }; S.weekYear = null; S.render(); return; }
+  A.busy = false; if (r.status === 'archived') { const next = S.wk.activeMonday(); const carried = S.wk.sheet(next).cost.opening_stock; S.archive = null; S.grid = null; S.closing = null; toast(`Archived${r.archive.provisional ? ' as provisional' : ''}. ${rangeText(next)} is open${carried ? `, with ${rs(carried)} of stock carried forward` : ''}.`); S.back = []; S.route = { tab: 'weekly', screen: null, p: {} }; S.weekYear = null; S.render(); window.scrollTo(0, 0); return; }
   if (r.status === 'needs_stock_answer') { S.render(); return; } toast(r.message || 'Not archived. Nothing was changed.', 'err'); A.intent = newId(); S.render();
 });
 
@@ -5373,6 +5626,7 @@ function entryPanels() { return panels(); }
 __exports.linesTable = linesTable;
 __exports.weekly = weekly;
 __exports.entryTools = entryTools;
+__exports.unsavedFigures = unsavedFigures;
 __exports.entryPanels = entryPanels;
 };
 __defs["app/customer.mjs"] = function (__exports) {
@@ -5385,22 +5639,26 @@ const { AppError } = __r("app/errors.mjs");
 const { mondayOf } = __r("app/week.mjs");
 
 const SALE = new Set(['R04', 'R16', 'R08']);
+const ADJ_LABEL = { R15: 'set off against what we owe you (barter)', R50: 'Dadai items confirmed by Socovia', R07: 'written off as a bad debt' };
 const cmp = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.entered_at || '') < (b.entered_at || '') ? -1 : 1);
 
 class CustomerDesk {
   constructor({ engine, ops }) { this.E = engine; this.ops = ops; }
 
   // ---------- quantities held, by cut ----------
+  // A lot that came from the migration (a placeholder) is quantity only: its stored rate is a technical stand-in, never a price, so it adds no value anywhere.
+  // Lots are taken oldest first, and a migrated lot is always older than anything placed since, even on the same day.
   stock(customer) {
     const E = this.E; const lots = E.custodyRegister(customer); const byCut = new Map(); const moves = [];
     for (const l of lots) {
-      const key = l.cut || 'Stock'; const c = byCut.get(key) || { cut: key, placed: 0, delivered: 0, lost: 0, held: 0, value: 0, lots: [] };
-      for (const mv of l.moves) { if (mv.kind === 'placement') c.placed += mv.grams; else if (mv.kind === 'delivery') c.delivered += -mv.grams; else c.lost += -mv.grams; const t = E.store.get('source_txns', mv.txn_id); moves.push({ date: mv.date, cut: key, kind: mv.kind, grams: mv.grams, txn: mv.txn_id, ref: t ? t.ref : '', reason: mv.reason || '' }); }
-      c.held += l.held; c.value += l.rate ? lineAmount(l.held, l.rate) : 0; c.lots.push({ id: l.id, placed_on: l.placed_on, held: l.held, rate: l.rate }); byCut.set(key, c);
+      const key = l.cut || 'Stock'; const c = byCut.get(key) || { cut: key, placed: 0, delivered: 0, lost: 0, held: 0, value: 0, value_known: 0, valued_grams: 0, unvalued_grams: 0, lots: [] };
+      for (const mv of l.moves) { if (mv.kind === 'placement') c.placed += mv.grams; else if (mv.kind === 'delivery') c.delivered += -mv.grams; else c.lost += -mv.grams; const t = E.store.get('source_txns', mv.txn_id); moves.push({ date: mv.date, cut: key, kind: mv.kind, grams: mv.grams, txn: mv.txn_id, ref: t ? t.ref : '', reason: mv.reason || '', placeholder: !!l.placeholder }); }
+      const ph = !!l.placeholder; c.held += l.held; if (ph) c.unvalued_grams += l.held; else { c.valued_grams += l.held; c.value_known += l.rate ? lineAmount(l.held, l.rate) : 0; }
+      c.value = c.value_known; c.lots.push({ id: l.id, placed_on: l.placed_on, held: l.held, rate: ph ? 0 : l.rate, placeholder: ph }); byCut.set(key, c);
     }
-    const cuts = [...byCut.values()].sort((a, b) => (a.cut < b.cut ? -1 : 1)); for (const c of cuts) c.lots.sort((a, b) => (a.placed_on < b.placed_on ? -1 : a.placed_on > b.placed_on ? 1 : a.id < b.id ? -1 : 1));
+    const cuts = [...byCut.values()].sort((a, b) => (a.cut < b.cut ? -1 : 1)); for (const c of cuts) c.lots.sort((a, b) => (a.placeholder !== b.placeholder ? (a.placeholder ? -1 : 1) : a.placed_on < b.placed_on ? -1 : a.placed_on > b.placed_on ? 1 : a.id < b.id ? -1 : 1));
     moves.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.txn < b.txn ? 1 : -1));
-    return { cuts, moves, total_held: cuts.reduce((s, c) => s + c.held, 0), total_value: cuts.reduce((s, c) => s + c.value, 0) };
+    return { cuts, moves, total_held: cuts.reduce((s, c) => s + c.held, 0), total_value: cuts.reduce((s, c) => s + c.value_known, 0), value_unavailable_grams: cuts.reduce((s, c) => s + c.unvalued_grams, 0) };
   }
   // A delivery of one cut, taken from the oldest placement first. It may touch several lots, so it is several custody moves saved together (all or nothing).
   deliverySteps(customer, cut, kgText, date) {
@@ -5433,18 +5691,39 @@ class CustomerDesk {
     sales.sort(cmp); credits.sort(cmp); pays.sort(cmp);
     const items = []; for (const t of sales) for (const x of t.detail.items) if (!x.placeholder) items.push({ date: t.date, item: x.cut || x.category, category: x.category, grams: x.grams || 0, rate: x.rate || 0, amount: x.net + x.vat, stock: t.rule === 'R08', description: x.description || '', txn: t.id });
     const subtotal = items.reduce((s, x) => s + x.amount, 0); const creditTotal = credits.reduce((s, t) => s + t.detail.gross, 0); const paid = pays.reduce((s, t) => s + t.input.amount, 0);
-    const bf = E.partyBalance(customer, ctl, { asOf: addDays(monday, -1) }); const end = E.partyBalance(customer, ctl, { asOf: sunday }); const net_bf = bf - paid - creditTotal;
+    const amend = this.openingIn(customer, ctl, monday, sunday, ['R43']); const bf = E.partyBalance(customer, ctl, { asOf: addDays(monday, -1) }) + this.openingIn(customer, ctl, monday, sunday); const end = E.partyBalance(customer, ctl, { asOf: sunday }); const net_bf = bf - paid - creditTotal;
+    // Every other movement on this customer's account in the week (a barter offset, a Dadai confirmation, a write-off...) is named, so the total due is always the sum of what is shown (0.6.1, A03).
+    const adjustments = this.adjustmentsIn(customer, ctl, monday, sunday); const explained = adjustments.reduce((x, a) => x + a.amount, 0); const unexplained = end - (net_bf + subtotal + explained);
+    if (unexplained !== 0) adjustments.push({ rule: 'other', label: 'other movements on the account (not itemised)', amount: unexplained, txns: [], unexplained: true });
     const code = cust.code || '';
     return {
       customer: { id: customer, name: cust.name, code, terms_days: cust.terms_days }, monday, sunday, items, subtotal, credit_notes: creditTotal, payments: paid, payments_list: pays.map((t) => ({ date: t.date, amount: t.input.amount, method: t.input.method })),
-      balance_bf: bf, net_bf, current_invoice: subtotal, total_due: end, ties: net_bf + subtotal === end, reference: invoiceRef(code, monday), part_week_from: cut && cut > monday && cut <= sunday ? cut : null,
-      note: bf === 0 && !items.length && !paid ? 'Nothing was supplied or paid this week.' : '',
+      balance_bf: bf, opening_amendments: amend, net_bf, current_invoice: subtotal, adjustments, adjustments_total: explained + unexplained, total_due: end, unexplained, ties: unexplained === 0, reference: invoiceRef(code, monday), part_week_from: cut && cut > monday && cut <= sunday ? cut : null,
+      note: bf === 0 && !items.length && !paid && !adjustments.length ? 'Nothing was supplied or paid this week.' : '',
     };
+  }
+  // Opening-balance entries (the migration's opening entry R42 and later opening amendments R43) are dated on the first day the new app holds, which is inside the first week.
+  // They are what the customer already owed, so they belong to the balance brought forward and are never that week's activity.
+  openingIn(customer, control, from, to, rules = ['R42', 'R43']) {
+    const E = this.E; let n = 0;
+    for (const t of E.store.all('source_txns')) { if (t.status !== 'posted' || !rules.includes(t.rule)) continue; for (const jid of t.journal_ids) { const j = E.journal(jid); if (j.date < from || j.date > to) continue; for (const l of E.linesOf(jid)) if (l.party === customer && l.account === String(control)) n += l.debit - l.credit; } }
+    return n;
+  }
+  // The movements on one customer's control account in the week that are not sales, payments, credit notes or opening balances, grouped by the kind of entry that caused them.
+  // A positive amount adds to what the customer owes; a negative one reduces it. Entries cancelled in the same week net to nothing and are not listed.
+  adjustmentsIn(customer, control, from, to) {
+    const E = this.E; const by = new Map();
+    for (const l of E.store.all('lines')) {
+      if (l.party !== customer || l.account !== String(control) || l.date < from || l.date > to) continue; const j = E.journal(l.journal_id); const t = j && E.store.get('source_txns', j.txn_id); const rule = t ? t.rule : 'other';
+      if (SALE.has(rule) || rule === 'R05' || rule === 'R06' || rule === 'R42' || rule === 'R43') continue;
+      const r = by.get(rule) || { rule, label: ADJ_LABEL[rule] || 'other adjustment', amount: 0, txns: [] }; r.amount += l.debit - l.credit; if (t && !r.txns.includes(t.id)) r.txns.push(t.id); by.set(rule, r);
+    }
+    return [...by.values()].filter((r) => r.amount !== 0).sort((a, b) => (a.rule < b.rule ? -1 : 1));
   }
   // The customers who have something on an invoice that week (sales, credit notes or payments) or a balance still owing, for the week's invoice list.
   invoiceList(anyDate) {
     const E = this.E; const out = [];
-    for (const p of E.parties.list()) { if (!p.active || !p.kinds.includes('customer')) continue; const inv = this.invoice(p.id, anyDate); if (inv.items.length || inv.payments || inv.credit_notes || inv.total_due) out.push({ id: p.id, name: p.name, current: inv.current_invoice, total_due: inv.total_due, items: inv.items.length }); }
+    for (const p of E.parties.list()) { if (!p.active || !p.kinds.includes('customer')) continue; const inv = this.invoice(p.id, anyDate); if (inv.items.length || inv.payments || inv.credit_notes || inv.total_due || inv.adjustments.length) out.push({ id: p.id, name: p.name, current: inv.current_invoice, total_due: inv.total_due, items: inv.items.length }); }
     return out.sort((a, b) => (a.name < b.name ? -1 : 1));
   }
 }
@@ -5473,6 +5752,17 @@ const desk = () => S.cd || (S.cd = new CustomerDesk({ engine: S.engine, ops: S.o
 const short = (d) => niceDate(d).replace(/ \d{4}$/, '');
 const TABS = [['invoice', 'Invoice'], ['statement', 'Statement'], ['stock', 'Stock'], ['payments', 'Payments']];
 
+// A party who is both customer and supplier (Azad): the net position first, the two sides underneath, offset on request.
+function netCard(n, withOffset = false) {
+  if (!n) return '';
+  const head = n.direction === 'owes_us' ? `${esc(n.name)} owes you` : n.direction === 'we_owe' ? `You owe ${esc(n.name)}` : 'Nothing owed either way';
+  return card(`${esc(n.name)}: both ways`, `${row(head, m(n.abs), 'total')}${row('Owes you (sales to him)', m(n.receivable))}${row('You owe (his supplies)', m(n.payable))}${withOffset && n.receivable && n.payable ? btn('Offset', 'openForm', { form: 'azad_barter' }, 'ghost') : ''}`);
+}
+// Unpaid items, oldest first. A balance brought forward from the old app is an item like any other, and the items add up to the balance.
+function unpaidCard(acct) {
+  if (!acct.items.length && !acct.unapplied_credit) return '';
+  return card('Unpaid items, oldest first', `${acct.items.map((i) => row(`${esc(i.ref || i.type)}${i.date ? ` <small>${esc(niceDate(i.date))}</small>` : ''}`, m(i.open))).join('')}${acct.unapplied_credit ? row('Paid in advance (not yet applied)', `<span class="num neg">−${esc(num(acct.unapplied_credit))}</span>`) : ''}${row('Total', m(acct.balance), 'total')}`);
+}
 function statementCard(d, id, kind) {
   const F = S.stmt && S.stmt.id === id ? S.stmt : (S.stmt = { id, from: '', to: '', limit: 40 }); const all = d.ledger.filter((l) => (!F.from || l.date >= F.from) && (!F.to || l.date <= F.to)); const shown = all.slice(0, F.limit);
   const filters = `<div class="two"><label>From<input type="date" data-chg="stmtSet" data-k="from" value="${esc(F.from)}"></label><label>To<input type="date" data-chg="stmtSet" data-k="to" value="${esc(F.to)}"></label></div>`;
@@ -5486,10 +5776,9 @@ const hasStock = (id) => S.ops.holdsStock(id);
 function customerScreen(id) {
   const E = S.engine; const d = V.partyDetail(E, id, 'customer'); const T = S.custTab && TABS.some(([k]) => k === S.custTab) ? S.custTab : 'statement'; const tabs = TABS.filter(([k]) => k !== 'stock' || hasStock(id) || true);
   let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(d.name)}</h1><small>Customer</small></header>${entryPanels()}${pdfCard()}`;
-  out += card('', `${row('CURRENT BALANCE', mSigned(d.balance), 'total')}${note(d.balance > 0 ? 'This customer owes you.' : d.balance < 0 ? 'You owe this customer (a credit).' : 'Nothing owing.')}`);
+  out += card('', `${row('CURRENT BALANCE', mSigned(d.balance), 'total')}`); out += netCard(V.partyNet(E, id), false);
   out += `<div class="seg">${tabs.map(([k, l]) => `<button class="${T === k ? 'on' : ''}" data-act="custTab" data-t="${k}">${l}</button>`).join('')}</div>`;
   if (T === 'invoice') out += invoiceTab(id); else if (T === 'stock') out += stockTab(id, d); else if (T === 'payments') out += paymentsTab(id); else out += statementTab(id, d);
-  if (d.net && d.net.payable) out += card('Azad: both sides', `${row('They owe you (beef)', m(d.net.receivable))}${row('You owe them (chicken)', m(d.net.payable))}${row('Net', mSigned(d.net.net), 'total')}`);
   return out;
 }
 ACT.custTab = (e) => { S.custTab = e.dataset.t; S.render(); };
@@ -5497,17 +5786,17 @@ ACT.openParty = (e) => { if (e.dataset.kind === 'customer') { S.custTab = 'state
 
 // ---- Invoice ----
 function invoiceTab(id) {
-  const wk = S.invWeek || mondayOf(today()); const inv = desk().invoice(id, wk); const last = mondayOf(today());
+  const last = S.wk.activeMonday(); const wk = S.invWeek || last; const inv = desk().invoice(id, wk);
   let out = `<div class="monthbar"><button class="btn ghost" data-act="invWeek" data-d="-7">‹ Earlier</button><b>${esc(short(inv.monday))} to ${esc(short(inv.sunday))}</b><button class="btn ghost ${wk >= last ? 'disabled' : ''}" data-act="invWeek" data-d="7">Later ›</button></div>`;
   if (inv.part_week_from) out += note(`Part week: the new app starts on ${short(inv.part_week_from)}; earlier days are in the old app.`);
   const rows = inv.items.length ? `<table class="grid mini"><tr><th>Date</th><th>Item</th><th>Qty kg</th><th>Rate</th><th>Amount</th></tr>${inv.items.map((x) => `<tr><td>${esc(short(x.date))}</td><td>${esc(x.item)}${x.stock ? ' <span class="chip zero">STOCK</span>' : ''}</td><td>${x.grams ? esc(kgText(x.grams).replace(' kg', '')) : ''}</td><td>${x.rate ? num(x.rate) : ''}</td><td>${num(x.amount)}</td></tr>`).join('')}<tr class="tot"><td colspan="4">Subtotal</td><td>${num(inv.subtotal)}</td></tr></table>` : empty('Nothing was supplied this week.');
-  out += card(`Invoice ${esc(inv.reference)}`, `${row('Bill To', esc(inv.customer.name))}${row('Period', `${esc(niceDate(inv.monday))} to ${esc(niceDate(inv.sunday))}`)}<h3>Items Supplied</h3>${rows}<h3>Account Statement</h3>${row('Balance brought forward', m(inv.balance_bf))}${row('Less: Payment', `<span class="num">${inv.payments ? '−' : ''}${esc(num(inv.payments))}</span>`)}${inv.credit_notes ? row('Less: Credit notes', `<span class="num">−${esc(num(inv.credit_notes))}</span>`) : ''}${row('Net balance b/f', m(inv.net_bf))}${row('Current Invoice', m(inv.current_invoice))}${row('TOTAL DUE', m(inv.total_due), 'total')}${inv.items.some((x) => x.stock) ? note('STOCK: meat placed in this customer\'s held stock. It is invoiced once, when placed; later deliveries are not invoiced again.') : ''}`);
+  out += card(`Invoice ${esc(inv.reference)}`, `${row('Bill To', esc(inv.customer.name))}${row('Period', `${esc(niceDate(inv.monday))} to ${esc(niceDate(inv.sunday))}`)}<h3>Items Supplied</h3>${rows}<h3>Account Statement</h3>${row('Balance brought forward', m(inv.balance_bf))}${row('Less: payments', inv.payments ? `<span class="num neg">−${esc(num(inv.payments))}</span>` : m(0))}${inv.credit_notes ? row('Less: Credit notes', `<span class="num">−${esc(num(inv.credit_notes))}</span>`) : ''}${row('Net balance b/f', m(inv.net_bf))}${row('Current Invoice', m(inv.current_invoice))}${inv.adjustments.map((a) => row(`${a.amount < 0 ? 'Less' : 'Add'}: ${esc(a.label)}`, a.amount < 0 ? `<span class="num neg">−${esc(num(-a.amount))}</span>` : m(a.amount))).join('')}${row('TOTAL DUE', m(inv.total_due), 'total')}${inv.opening_amendments ? note(`The balance brought forward includes an opening balance amendment of ${rs(inv.opening_amendments)}.`) : ''}${inv.unexplained ? note('Part of the movement on this account could not be itemised. Please check the customer\'s statement.', 'warn') : ''}${inv.items.some((x) => x.stock) ? note('STOCK: meat placed in this customer\'s held stock. It is invoiced once, when placed; later deliveries are not invoiced again.') : ''}`);
   out += `<div class="actions">${btn(S.busyPdf ? 'Making PDF…' : 'Invoice PDF', 'pdfInvoice', { id }, `primary ${S.busyPdf ? 'disabled' : ''}`)}</div>${note('The reference is the customer code and the week. Viewing or making the PDF again records nothing and uses no number.')}`;
   return out;
 }
-ACT.invWeek = (e) => { const cur = S.invWeek || mondayOf(today()); const next = addDays(cur, Number(e.dataset.d)); if (next > mondayOf(today())) return; S.invWeek = next; S.pdf = null; S.render(); };
+ACT.invWeek = (e) => { const cur = S.invWeek || S.wk.activeMonday(); const next = addDays(cur, Number(e.dataset.d)); if (next > S.wk.activeMonday()) return; S.invWeek = next; S.pdf = null; S.render(); };
 const business = () => S.lists.business();
-ACT.pdfInvoice = safe(async (e) => { S.busyPdf = true; S.render(); try { await preparePdf(invoiceDoc(desk().invoice(e.dataset.id, S.invWeek || mondayOf(today())), business())); } finally { S.busyPdf = false; S.render(); } });
+ACT.pdfInvoice = safe(async (e) => { S.busyPdf = true; S.render(); try { await preparePdf(invoiceDoc(desk().invoice(e.dataset.id, S.invWeek || S.wk.activeMonday()), business())); } finally { S.busyPdf = false; S.render(); } });
 ACT.pdfStatement = safe(async (e) => { const id = e.dataset.id; const d = V.partyDetail(S.engine, id, 'customer'); const F = S.stmt && S.stmt.id === id ? S.stmt : { from: '', to: '' }; const ledger = d.ledger.map((l) => ({ ...l, label: l.txn ? S.ops.describe(l.txn).label : 'Entry' })); await preparePdf(statementDoc({ name: d.name, kind: 'customer', ledger, balance: d.balance, from: F.from || null, to: F.to || null, asOf: today() }, business())); });
 ACT.pdfStock = safe(async (e) => { const d = V.partyDetail(S.engine, e.dataset.id, 'customer'); await preparePdf(stockDoc({ name: d.name, stock: desk().stock(e.dataset.id), asOf: today() }, business())); });
 ACT.pdfShare = () => sharePdf(); ACT.pdfDownload = () => downloadPdf(); ACT.pdfClose = () => { S.pdf = null; S.pdfMsg = ''; S.render(); };
@@ -5517,8 +5806,8 @@ function statementTab(id, d) { return `${statementCard(d, id, 'customer')}<div c
 
 // ---- Payments ----
 function paymentsTab(id) {
-  const ps = desk().payments(id); const open = S.ops.openItems(id, 'customer');
-  return `${card('Money received', ps.length ? ps.slice(0, S.payLimit || 20).map((p) => `<div class="entry"><div class="row"><span><b>${esc(niceDate(p.date))}</b> · ${esc(p.method)}${p.cheque_ref ? ` · ${esc(p.cheque_ref)}` : ''}<small>${esc(p.ref)}</small></span><b>${m(p.amount)}</b></div>${entryTools(p.txn)}</div>`).join('') + (ps.length > (S.payLimit || 20) ? `<div class="actions">${btn('Show more', 'payMore', {}, 'ghost')}</div>` : '') : empty('No payments yet.'))}${open.length ? card('Unpaid items, oldest first', open.map((i) => row(`${esc(i.ref || i.type)} <small>${esc(niceDate(i.date))}</small>`, m(i.open))).join('')) : ''}<div class="actions">${btn('Money received', 'addEntry', { form: 'customer_payment', preset: JSON.stringify({ customer: id }) }, 'primary')}</div>`;
+  const ps = desk().payments(id); const acct = S.ops.accountItems(id, 'customer');
+  return `${card('Money received', ps.length ? ps.slice(0, S.payLimit || 20).map((p) => `<div class="entry"><div class="row"><span><b>${esc(niceDate(p.date))}</b> · ${esc(p.method)}${p.cheque_ref ? ` · ${esc(p.cheque_ref)}` : ''}<small>${esc(p.ref)}</small></span><b>${m(p.amount)}</b></div>${entryTools(p.txn)}</div>`).join('') + (ps.length > (S.payLimit || 20) ? `<div class="actions">${btn('Show more', 'payMore', {}, 'ghost')}</div>` : '') : empty('No payments yet.'))}${unpaidCard(acct)}<div class="actions">${btn('Money received', 'addEntry', { form: 'customer_payment', preset: JSON.stringify({ customer: id }) }, 'primary')}</div>`;
 }
 ACT.payMore = () => { S.payLimit = (S.payLimit || 20) + 40; S.render(); };
 
@@ -5528,8 +5817,8 @@ function stockTab(id, d) {
   if (!holds) return `${card('Stock', `${note('Some customers leave meat with you to dry-age. If this customer does, turn this on. Their credit sale form then offers "On Stock (Dry Aged)".')}${btn('This customer has meat held for them', 'holdOn', { id }, 'primary')}`)}`;
   const D = S.deliv && S.deliv.customer === id ? S.deliv : (S.deliv = { customer: id, cut: '', kg: '', date: today(), intent: newId(), status: 'idle', error: '', done: '' });
   const held = st.cuts.filter((c) => c.held > 0);
-  let out = card('Quantities held, by cut', st.cuts.length ? `<table class="grid"><tr><th>Cut</th><th>Placed</th><th>Delivered</th><th>Held</th><th>Value</th></tr>${st.cuts.map((c) => `<tr><td>${esc(c.cut)}</td><td>${esc(kgText(c.placed).replace(' kg', ''))}</td><td>${esc(kgText(c.delivered + c.lost).replace(' kg', ''))}</td><td><b>${esc(kgText(c.held).replace(' kg', ''))}</b></td><td>${num(c.value)}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td></td><td></td><td>${esc(kgText(st.total_held).replace(' kg', ''))}</td><td>${num(st.total_value)}</td></tr></table>${note('Kilograms. Value is at the price each placement was invoiced at. This meat is the customer\'s, not part of your stock.')}` : empty('Nothing has been placed yet.'));
-  out += card('Delivered from stock', `${note('A delivery takes meat out of the held stock, oldest placement first. It is not a new sale and no new invoice is made: the meat was invoiced when it was placed.')}<label>Date<input type="date" data-chg="delivSet" data-k="date" value="${esc(D.date)}"></label><label>Cut<select data-chg="delivSet" data-k="cut"><option value="">Choose…</option>${held.map((c) => `<option value="${esc(c.cut)}" ${D.cut === c.cut ? 'selected' : ''}>${esc(c.cut)} · ${esc(kgText(c.held))} held</option>`).join('')}</select></label><label>Kilograms delivered<input id="deliv-kg" data-in="delivKg" inputmode="decimal" autocomplete="off" placeholder="0.000" value="${esc(D.kg)}"></label>${D.error ? `<span class="err">${esc(D.error)}</span>` : ''}${D.done ? `<p class="ok">${esc(D.done)}</p>` : ''}${btn(D.status === 'saving' ? 'Saving…' : 'Record delivery', 'delivGo', {}, `primary ${D.status === 'saving' || !held.length ? 'disabled' : ''}`)}`);
+  let out = card('Quantities held, by cut', st.cuts.length ? `<table class="grid"><tr><th>Cut</th><th>Placed</th><th>Delivered</th><th>Held</th><th>Value</th></tr>${st.cuts.map((c) => `<tr><td>${esc(c.cut)}</td><td>${esc(kgText(c.placed).replace(' kg', ''))}</td><td>${esc(kgText(c.delivered + c.lost).replace(' kg', ''))}</td><td><b>${esc(kgText(c.held).replace(' kg', ''))}</b></td><td>${num(c.value)}${c.unvalued_grams ? `<br><small>${esc(kgText(c.unvalued_grams))} from the old app: value not available</small>` : ''}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td></td><td></td><td>${esc(kgText(st.total_held).replace(' kg', ''))}</td><td>${num(st.total_value)}</td></tr></table>${note(`Kilograms. Value is what each placement was invoiced at.${st.value_unavailable_grams ? ` ${kgText(st.value_unavailable_grams)} brought from the old app has no price recorded, so it is not valued here.` : ''} This meat belongs to the customer, not to your stock.`)}` : empty('Nothing has been placed yet.'));
+  out += card('Delivered from stock', `${note('Takes meat out of the held stock, oldest first. It is not a new sale.')}<label>Date<input type="date" data-chg="delivSet" data-k="date" value="${esc(D.date)}"></label><label>Cut<select data-chg="delivSet" data-k="cut"><option value="">Choose…</option>${held.map((c) => `<option value="${esc(c.cut)}" ${D.cut === c.cut ? 'selected' : ''}>${esc(c.cut)} · ${esc(kgText(c.held))} held</option>`).join('')}</select></label><label>Kilograms delivered<input id="deliv-kg" data-in="delivKg" inputmode="decimal" autocomplete="off" placeholder="0.000" value="${esc(D.kg)}"></label>${D.error ? `<span class="err">${esc(D.error)}</span>` : ''}${D.done ? `<p class="ok">${esc(D.done)}</p>` : ''}${btn(D.status === 'saving' ? 'Saving…' : 'Record delivery', 'delivGo', {}, `primary ${D.status === 'saving' || !held.length ? 'disabled' : ''}`)}`);
   out += card('Placements and deliveries', st.moves.length ? st.moves.slice(0, S.moveLimit || 25).map((mv) => `<div class="entry"><div class="row"><span><b>${esc(mv.cut)}</b> · ${esc(mv.kind === 'placement' ? 'Placed' : mv.kind === 'delivery' ? 'Delivered' : mv.kind === 'loss' ? 'Loss' : 'Adjustment')}<small>${esc(niceDate(mv.date))} · ${esc(mv.ref)}</small></span><b>${esc(kgText(Math.abs(mv.grams)))}</b></div>${mv.kind === 'placement' ? entryTools(mv.txn) : `<div class="tools">${btn('Cancel', 'cancelAsk', { id: mv.txn }, 'quiet small')}${btn('History', 'historyShow', { id: mv.txn }, 'quiet small')}</div>`}</div>`).join('') + (st.moves.length > (S.moveLimit || 25) ? `<div class="actions">${btn('Show more', 'moveMore', {}, 'ghost')}</div>` : '') + note('To correct a delivery, cancel it and record it again.') : empty('No movements yet.'));
   out += `<div class="actions">${btn('+ Place meat in stock', 'addEntry', { form: 'credit_sale', preset: JSON.stringify({ customer: id, delivery: 'stock' }) }, 'primary')} ${btn('Stock statement PDF', 'pdfStock', { id }, 'ghost')}</div>`;
   return out;
@@ -5564,6 +5853,8 @@ function businessScreen() {
 ACT.bizIn = (el) => { S.bizDraft = { ...(S.bizDraft || S.lists.business()), [el.dataset.k]: el.value }; S.bizMsg = ''; };
 ACT.bizSave = safe(async () => { await S.lists.setBusiness(S.bizDraft || S.lists.business()); S.bizDraft = null; S.bizMsg = 'Saved.'; S.render(); });
 
+__exports.netCard = netCard;
+__exports.unpaidCard = unpaidCard;
 __exports.statementCard = statementCard;
 __exports.customerScreen = customerScreen;
 __exports.manageScreen = manageScreen;
@@ -5574,19 +5865,21 @@ __defs["ui/screens_main.mjs"] = function (__exports) {
 const { S, ACT, esc, rs, m, mSigned, card, row, btn, note, empty, go, back, toast, today, newId, niceDate, safe } = __r("ui/state.mjs");
 const { FORMS } = __r("app/ops.mjs");
 const V = __r("app/views.mjs");
+const { unsavedFigures } = __r("ui/screens_week.mjs");
 const { parseMoney, parseKg, niceMonth, kg: kgText, pct } = __r("app/fmt.mjs");
 const { lineAmount, centsToString } = __r("engine/money.mjs");
 const { addDays } = __r("engine/dates.mjs");
 const { entryTools, entryPanels, linesTable } = __r("ui/screens_week.mjs");
-const { customerScreen, statementCard, manageScreen } = __r("ui/screens_customer.mjs");
+const { customerScreen, statementCard, manageScreen, netCard, unpaidCard } = __r("ui/screens_customer.mjs");
 
 const tenths = (t) => (t === null || t === undefined ? '-' : `${t < 0 ? '-' : ''}${Math.trunc(Math.abs(t) / 10)}.${Math.abs(t) % 10}%`);
 const activated = () => { const r = S.mc.run(); return !!r && r.status === 'activated'; };
 
 function home() {
-  const E = S.engine; const h = V.homeView(E, today()); const run = S.mc.run(); let out = `<header class="top"><div><h1>${esc(S.lists.business().name || 'DS Beef')}</h1><small>${esc(S.lists.business().company || 'Accounts (test)')}</small></div></header>`;
+  const E = S.engine; const h = V.homeView(E, S.wk.activeMonday()); const run = S.mc.run(); let out = `<header class="top"><div><h1>${esc(S.lists.business().name || 'DS Beef')}</h1><small>${esc(S.lists.business().company || 'Accounts (test)')}</small></div></header>`;
   if (!run || run.status !== 'activated') out += card('Opening balances', `${note(run && run.status === 'activating' ? 'Activation was interrupted. Open the Migration Centre to finish it.' : 'The opening position has not been set up yet. This test version holds invented data only.')}${btn('Open the Migration Centre', 'go', { tab: 'more', screen: 'migration' }, 'ghost')}`, 'accent');
-  const bk = S.bm.reminderDue(today()); if (bk && bk.due && !S.reminderHidden) out += card('Backup', `${note(bk.last_verified_days === null ? 'No verified backup yet. Make one, and check it by opening it again.' : `Your last verified backup is ${bk.last_verified_days} day(s) old.`)}${btn('Backup now', 'go', { tab: 'more', screen: 'backup' }, 'ghost')} ${btn('Later', 'hideReminder', {}, 'quiet')}`);
+  out += unsavedFigures();
+  const bk = S.bm.reminderDue(today()); const cur = S.bm.currency(); if (bk && bk.due && !S.reminderHidden && cur.state !== 'verified_current') out += card('Backup', `${note(cur.state === 'none' ? 'No backup has been made yet.' : cur.state === 'outdated' ? `Your last backup is out of date: ${esc(S.bm.describeOutdated(cur.verified || cur.latest))}` : cur.state === 'save_it' ? 'A backup was made but not saved yet.' : 'A backup was saved but not checked yet.')}${btn('Backup now', 'go', { tab: 'more', screen: 'backup' }, 'ghost')} ${btn('Later', 'hideReminder', {}, 'quiet')}`);
   out += `<div class="tiles">${[['Cash in the till', h.funds.cash], ['Bank', h.funds.banks.reduce((s, b) => s + b.balance, 0)], ['Juice funds', h.funds.juice], ['Cheques not yet cleared', h.funds.cheques_awaiting]].map(([l, v]) => `<div class="tile"><span>${l}</span>${mSigned(v)}</div>`).join('')}</div>`;
   out += row('Money in total', mSigned(h.funds.total), 'total');
   if (activated()) out += `<div class="actions">${btn('Weekly Data Entry', 'openWeek', { monday: h.monday }, 'primary')}</div>`;
@@ -5603,8 +5896,9 @@ ACT.go = (e) => go(e.dataset.tab, e.dataset.screen || null, e.dataset.p ? JSON.p
 function accounts() {
   const r = S.route; if (r.screen === 'party') return partyScreen(r.p.id, r.p.kind); if (r.screen === 'manage') return manageScreen(); const E = S.engine; const kind = S.acct; const list = V.partyList(E, kind);
   let out = `<header class="top"><h1>Accounts</h1></header><div class="seg"><button class="${kind === 'customer' ? 'on' : ''}" data-act="acctKind" data-kind="customer">Customers</button><button class="${kind === 'supplier' ? 'on' : ''}" data-act="acctKind" data-kind="supplier">Suppliers</button></div>`;
-  const az = E.parties.list().find((p) => /azad/i.test(p.name) && p.kinds.length > 1); if (az) { const a = V.azadView(E, az.id); out += card('Azad (barter)', `${row('Azad owes you (beef)', m(a.receivable))}${row('You owe Azad (chicken)', m(a.payable))}${row(a.direction === 'azad_owes' ? 'Azad owes you in all' : a.direction === 'we_owe' ? 'You owe Azad in all' : 'Even', m(Math.abs(a.net)), 'total')}${btn('Offset', 'openForm', { form: 'azad_barter' }, 'ghost')}`); }
+  const az = E.parties.list().find((p) => /azad/i.test(p.name) && p.kinds.length > 1); if (az) { out += netCard(V.partyNet(E, az.id), true); }
   const soc = E.parties.list().find((p) => /socovia/i.test(p.name)); if (soc && kind === 'supplier') { const dad = E.parties.list().find((p) => /dadai/i.test(p.name)); const s = V.soconiaView(E, soc.id, dad && dad.id); out += card('Socovia (with Dadai)', `${row('Owed to Socovia', m(s.socovia_payable))}${row('Dadai purchases not yet confirmed', m(s.dadai_purchases_pending))}${row('Dadai sales not yet confirmed', m(s.dadai_sales_pending))}${row('Expected to pay', m(s.combined), 'total')}${btn('Confirm from a statement', 'openForm', { form: 'socovia_confirm' }, 'ghost')}`); }
+  if (kind === 'supplier' && list.length) { const ss = V.supplierSummary(E); out += `<div class="row total"><span>Total owed to suppliers</span><b>${m(ss.list_total)}</b></div>${ss.special ? note('The Socovia expectation above is a way of looking at some of these same amounts. It is not added to this total.') : ''}`; }
   out += list.length ? list.map((p) => `<button class="item" data-act="openParty" data-id="${p.id}" data-kind="${kind}"><div><b>${esc(p.name)}</b>${p.both ? '<small>customer and supplier</small>' : ''}</div><div class="r">${m(p.balance)}<small>${kind === 'customer' ? 'owes you' : 'you owe'}</small></div></button>`).join('') : empty(`No ${kind}s yet.`);
   out += `<div class="actions">${btn(`Add a ${kind}`, 'addParty', { kind }, 'ghost')} ${btn('Cuts and lists', 'manage', {}, 'quiet')}</div>`; return out;
 }
@@ -5614,13 +5908,13 @@ function addPartyScreen() { const k = S.route.p.kind; return `<header class="top
 ACT.saveParty = safe(async (e) => { const name = document.getElementById('pname').value; const p = await S.ops.createParty({ name, kinds: [e.dataset.kind] }); toast(`${p.name} added`); S.back.pop(); S.route = { tab: 'accounts', screen: null, p: {} }; S.render(); });
 function partyScreen(id, kind) {
   if (kind === 'customer') return customerScreen(id);
-  const E = S.engine; const d = V.partyDetail(E, id, kind); const open = S.ops.openItems(id, kind); let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(d.name)}</h1><small>${kind === 'customer' ? 'Customer' : 'Supplier'}</small></header>`;
+  const E = S.engine; const d = V.partyDetail(E, id, kind); const acct = S.ops.accountItems(id, kind); let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(d.name)}</h1><small>${kind === 'customer' ? 'Customer' : 'Supplier'}</small></header>`;
   out += card('', `${row(kind === 'customer' ? 'Owes you' : 'You owe', mSigned(d.balance), 'total')}${btn(kind === 'customer' ? 'Money received' : 'Pay', 'openForm', { form: kind === 'customer' ? 'customer_payment' : 'supplier_payment', preset: JSON.stringify({ [kind]: id }) }, 'primary')}`);
   if (kind === 'supplier') {
     const invs = S.ops.invoiceList(id); const wait = S.ops.waiting(id);
     out += card('Supplier invoices', `${invs.length ? invs.map((i) => `<div class="inv">${row(`<b>${esc(i.number)}</b> <small>${esc(niceDate(i.entered))}</small>`, m(i.balance))}<small>Recorded ${esc(rs(i.gross))} before credit notes${i.credits ? `; credit notes already recorded ${esc(rs(i.credits))}, taken off once` : ''}</small>${i.differences.map((d) => `<p class="note warn">${esc(d.purchase_ref)}: the invoice differs from the recorded delivery by ${esc(rs(d.difference, { sign: true }))}.</p>${btn('Accept the difference', 'acceptDiff', { inv: i.id, root: d.purchase_root, amt: d.difference }, 'ghost')}`).join('')}</div>`).join('') : empty('No invoices entered yet.')}${wait.length ? note(`${wait.length} delivery(ies) still waiting for the supplier invoice, so their cost may change.`) : ''}${btn('Enter an invoice', 'openForm', { form: 'supplier_invoice', preset: JSON.stringify({ supplier: id }) }, 'primary')}`);
   }
-  if (open.length) out += card('Unpaid items, oldest first', open.map((i) => row(`${esc(i.ref || i.type)} <small>${niceDate(i.date)}</small>`, m(i.open))).join(''));
+  out += netCard(V.partyNet(E, id), false); out += unpaidCard(acct);
   out += statementCard(d, id, kind);
   return out;
 }
@@ -5676,6 +5970,8 @@ function formScreen() {
     else if (fd.type === 'month') out += `<label>${esc(fd.label)}<input data-f="${fd.id}" type="month" value="${esc(val)}"></label>${err}`;
     else if (fd.type === 'loan' || fd.type === 'asset') { const xs = fd.type === 'loan' ? S.ops.loans().map((l) => ({ id: l.id, label: `${l.lender}: ${rs(l.outstanding)} still to repay` })) : S.ops.assets().map((a) => ({ id: a.id, label: `${a.name}: worth ${rs(a.book_value)} now` })); out += `<label>${esc(fd.label)}<select data-f="${fd.id}"><option value="">Choose…</option>${xs.map((x) => `<option value="${esc(x.id)}" ${val === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>${err}${xs.length ? '' : note(fd.type === 'loan' ? 'No loan yet. Record "Loan received" first.' : 'No equipment yet. Record "Equipment bought" first.')}`; }
     else if (fd.type === 'approve') out += `<label class="check"><input type="checkbox" data-f="${fd.id}" ${val === true ? 'checked' : ''}> ${esc(fd.label)}</label>${err}`;
+    else if (fd.type === 'apply_to') { const party = v[fd.of]; const ai = party ? S.ops.accountItems(party, fd.of) : { items: [] }; out += `<label>${esc(fd.label)}<select data-f="${fd.id}"><option value="">Oldest first (recommended)</option>${val && !ai.items.some((i) => i.id === val) ? `<option value="${esc(val)}" selected>The item it is applied to now</option>` : ''}${ai.items.map((i) => `<option value="${esc(i.id)}" ${val === i.id ? 'selected' : ''}>${esc(i.ref || i.type)} · ${esc(rs(i.open))}</option>`).join('')}</select></label>${err}`; }
+    else if (fd.type === 'offals_entitlement') { const sup = v[fd.of]; const ps = sup ? S.ops.offalsPending(sup) : []; out += `<label>${esc(fd.label)} <small>(optional)</small><select data-f="${fd.id}"><option value="">Other offals owed (not from a carcass)</option>${ps.map((e) => `<option value="${esc(e.id)}" ${val === e.id ? 'selected' : ''}>${esc(niceDate(e.date))} ${esc(e.ref)} · offals ${esc(rs(e.value))}${e.status === 'deducted' ? ' (already taken off)' : ''}</option>`).join('')}</select></label>${ps.length ? note('Choose the carcass the credit note is for. Offals already taken off the bill are not taken off again.') : ''}${err}`; }
     else if (fd.type === 'open_item') { const party = v[fd.of]; const items = party ? S.ops.openItems(party, fd.of) : []; out += `<label>${esc(fd.label)}<select data-f="${fd.id}"><option value="">${fd.required ? 'Choose…' : 'None (general credit)'}</option>${items.map((i) => `<option value="${i.id}" ${val === i.id ? 'selected' : ''}>${esc(i.ref || i.type)} · ${esc(rs(i.open))}</option>`).join('')}</select></label>${err}`; }
     else if (fd.type === 'open_items') { const kindOf = fd.of === 'dadai_sales' ? 'customer' : 'supplier'; const pid = S.ops.partyId('dadai'); const items = pid ? S.ops.openItems(pid, kindOf) : []; const sel = v[fd.id] || []; out += `<fieldset><legend>${esc(fd.label)}</legend>${items.length ? items.map((i) => `<label class="check"><input type="checkbox" data-f="${fd.id}" data-v="${esc(i.id)}" ${sel.includes(i.id) ? 'checked' : ''}> ${esc(i.ref || i.type)} · ${esc(rs(i.open))}</label>`).join('') : '<small>Nothing waiting for confirmation.</small>'}</fieldset>`; }
     else if (fd.type === 'invoice_deliveries') { const ws = S.ops.waiting(v.supplier); const sel = v.purchases || []; const net = v.net_choice === 'net'; out += `<fieldset><legend>${esc(fd.label)}</legend>${ws.length ? ws.map((w, i) => { const on = sel.includes(w.txn); const typed = (v.inv_amt || {})[w.txn] ?? ''; const t = typed === '' ? null : parseMoney(typed); let calc = ''; if (on && (t === null || t.ok)) { const gross = t === null ? w.amount : (net ? t.cents + w.credits : t.cents); calc = `<p class="sum">Recorded as ${esc(rs(gross))} before credit notes${w.credits ? `; credit note ${esc(rs(w.credits))} taken off once; to pay ${esc(rs(gross - w.credits))}` : ''}</p>`; } return `<label class="check"><input type="checkbox" data-f="purchases" data-v="${esc(w.txn)}" ${on ? 'checked' : ''}> ${esc(w.ref || 'Delivery')} · ${esc(niceDate(w.delivery_date))} · recorded ${esc(rs(w.amount))}${w.credits ? ` · credit note ${esc(rs(w.credits))} already recorded` : ''}</label>${on ? `<input id="ia-${i}" data-f="inv_amt" data-map="${esc(w.txn)}" inputmode="decimal" autocomplete="off" placeholder="Amount printed on the invoice (empty = ${esc(rs(w.amount))})" value="${esc(typed)}">${calc}` : ''}`; }).join('') : '<small>No deliveries from this supplier are waiting for an invoice.</small>'}</fieldset>${err}`; }
@@ -5742,9 +6038,8 @@ function more() {
 
 // ---------- Migration Centre ----------
 function migration() {
-  const mc = S.mc; const run = mc.run(); const snap = mc.currentSnapshot(); const R = S.mig; let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Migration Centre</h1><small>Opening balances. Test data only.</small></header>`;
+  const mc = S.mc; const run = mc.run(); const snap = mc.currentSnapshot(); const R = S.mig; let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Migration Centre</h1><small>Opening balances (test data)</small></header>`;
   if (run && run.status === 'activated') return out + activatedView(run);
-  out += note('The old records are evidence, never the answer. Nothing becomes part of the ledger until you confirm it.');
   out += card('1. The old app records', `${snap ? `${row('File', esc(snap.file_hash.slice(0, 16)))}${row('Exported', esc(timeMU(snap.exported_at)))}${row('Imported', esc(timeMU(snap.imported_at)))}` : note('No file has been chosen yet.')}${R.message ? note(esc(R.message), R.bad ? 'warn' : '') : ''}<label class="btn ghost filebtn">${snap ? 'Choose a newer recovery file' : 'Choose the recovery file'}<input type="file" accept=".json,application/json" hidden data-chg="pickPrimary"></label>${R.pending ? pendingView() : ''}${snap ? `<label class="btn quiet filebtn">Compare with a standard backup<input type="file" accept=".json,application/json" hidden data-chg="pickSecondary"></label>` : ''}${R.compare ? compareView(R.compare) : ''}`);
   if (!snap) return out + note('The file is read on this phone only. Nothing is sent anywhere.');
   const cut = run ? run.cutoff : null; const sug = mc.suggestCutoff(); const st = cut ? mc.straddling(cut) : [];
@@ -5753,8 +6048,9 @@ function migration() {
   const names = mc.names(); const und = names.filter((n) => !n.decision).length;
   out += card('3. Names without a customer id', `${row('Names to decide', `${und} of ${names.length} open`)}${note('A name is matched to a customer only when you approve it. Similar spellings are listed together, never merged for you.')}${btn('Decide names', 'go', { tab: 'more', screen: 'mig_names' }, 'ghost')}`);
   const items = mc.items(); const cats = Object.entries(CATEGORIES).map(([n, t]) => { const its = items.filter((i) => i.category === Number(n) && i.applies); const miss = its.filter((i) => i.state === 'missing' || i.reconfirm).length; return `<button class="item" data-act="go" data-tab="more" data-screen="mig_cat" data-p='${JSON.stringify({ cat: Number(n) })}'><div><b>${Number(n)}. ${esc(t)}</b><small>${its.length} item(s)</small></div><div class="r">${miss ? `<span class="chip missing">${miss} to do</span>` : '<span class="chip confirmed">Done</span>'}</div></button>`; }).join('');
-  out += `<h2 class="sub">4. Opening items</h2>${cats}`;
-  const rp = run.report; out += card('5. Before activating', `${note('Take a fresh export from the old app after your last confirmed figure, import it above, then make a backup and verify it.')}${row('Fresh export', snap ? esc(timeMU(snap.exported_at)) : '-')}${btn('Backup now', 'go', { tab: 'more', screen: 'backup' }, 'ghost')} ${btn('Generate the reconciliation report', 'makeReport', {}, 'ghost')}${rp ? note(`Report ${esc(rp.hash.slice(0, 16))} made ${esc(timeMU(rp.generated_at))}`) : ''}`);
+  { const pr = mc.progress(); const nx = mc.nextOutstanding(); out += card('4. Opening items', `<progress class="migprog" value="${pr.done}" max="${pr.total || 1}"></progress>${row(`${pr.done} of ${pr.total} confirmed`, pr.reconfirm ? `<span class="warn">${pr.reconfirm} to confirm again</span>` : '')}${nx ? btn(`Next: ${nx.label}`, 'migNext', { key: nx.key }, 'primary') : note('Every item is confirmed.', 'ok')}`); }
+  out += cats;
+  const rp = run.report; out += card('5. Before activating', `${row('Fresh export', snap ? esc(timeMU(snap.exported_at)) : '-')}${row('Backup', esc(backupLine()))}${btn('Backup', 'go', { tab: 'more', screen: 'backup' }, 'ghost')} ${btn('Generate the reconciliation report', 'makeReport', {}, 'ghost')}${rp ? note(`Report ${esc(rp.hash.slice(0, 16))} made ${esc(timeMU(rp.generated_at))}`) : ''}${equityCard()}`);
   const rd = mc.readiness(); out += card('6. Activate', `<ul class="checks">${rd.gates.map((g) => `<li class="${g.ok ? 'pass' : 'fail'}"><b>${g.ok ? '✓' : '✗'}</b> ${esc(g.text)}${!g.ok ? `<small>${g.detail.slice(0, 5).map(esc).join('<br>')}</small>` : ''}</li>`).join('')}</ul>${rd.ready ? `${note(`Type <b>ACTIVATE ${esc(run.cutoff)}</b> to post the opening entry. This is for the test ledger only.`)}<input id="typed" type="text" autocomplete="off" autocapitalize="characters" placeholder="ACTIVATE ${esc(run.cutoff)}">${btn('Activate the opening balances', 'activate', {}, 'primary')}` : note(`First thing to fix: ${esc(rd.first.text)}`, 'warn')}`);
   return out;
 }
@@ -5772,6 +6068,10 @@ ACT.activate = safe(async () => { const r = await S.mc.activate({ typed: val('ty
 function activatedView(run) {
   return card('Activated', `${row('Cut-off date', esc(niceDate(run.cutoff)))}${row('Activated', esc(timeMU(run.activation.completed_at)))}${row('Opening entry', esc(run.activation.opening_txn || '-'))}${note('The opening position is part of the ledger. A later change is made as an amendment: only the difference is posted, dated on the cut-off date, with the reason and the original figure kept. Profit is not touched.')}`) + `<h2 class="sub">Opening items</h2>${S.mc.items().filter((i) => i.applies).map((i) => `<button class="item" data-act="go" data-tab="more" data-screen="mig_item" data-p='${JSON.stringify({ key: i.key })}'><div><b>${esc(i.label)}</b>${chip(i.state)}</div><div class="r">${i.unit === 'register' ? esc(kgText(i.lots.reduce((s, l) => s + l.grams, 0))) : m(i.amount || 0)}</div></button>`).join('')}`;
 }
+const backupLine = () => { const c = S.bm.currency(); return ({ none: 'No backup yet', save_it: 'Made, not saved yet', check_it: 'Saved, not checked yet', verified_current: 'Checked and up to date', outdated: `Out of date (${S.bm.describeOutdated(c.verified || c.latest).replace(/\.$/, '')})` })[c.state]; };
+// FN-16: the opening difference stays where it is, under its own name, supported by the report; it is never profit.
+const equityCard = () => { const q = S.mc.equityStatus(); if (!q.unresolved) return note('The opening figures balance. No difference is held.', 'ok'); return `<div class="note warn"><b>Opening difference: ${esc(rs(Math.abs(q.unresolved)))}</b> (${q.unresolved > 0 ? 'debits above credits' : 'credits above debits'}). It is held in ${esc(q.label)} (${q.account}) until it is explained, is named in the reconciliation report${q.reported ? '' : ' (not made yet)'}, and is never counted as profit or retained earnings.</div>`; };
+ACT.migNext = (e) => go('more', 'mig_item', { key: e.dataset.key });
 function migNames() {
   const mc = S.mc; const names = mc.names(); const cust = mc.model().customers;
   return `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Names</h1></header>${note('Credit entries or settlements that carry a name but no matching customer. Decide each one. "Legacy only" keeps it in the old records and out of the new ledger.')}${names.map((n, i) => `<section class="card"><b>${esc(n.spellings.join(' / '))}</b><small>${n.credit_lines} credit line(s) ${esc(rs(n.credit_total))} · ${n.settlements} settlement(s) ${esc(rs(n.settled_total))}</small>${n.decision ? `<p class="note ok">Decided: ${esc(n.decision.type === 'customer' ? 'matched to ' + (cust.find((c) => c.id === n.decision.legacy_id) || {}).name : n.decision.type === 'new_customer' ? 'new customer ' + n.decision.name : 'legacy only')}</p>` : ''}<label>Decision<select id="nm-${i}"><option value="legacy_only">Legacy only (not in the new ledger)</option><option value="new:${esc(n.spellings[0])}">New customer: ${esc(n.spellings[0])}</option>${cust.map((c) => `<option value="cust:${esc(c.id)}" ${n.proposed && n.proposed.legacy_id === c.id ? 'selected' : ''}>Same as ${esc(c.name)}</option>`).join('')}</select></label>${btn('Save decision', 'decideName', { key: n.key, i }, 'ghost')}</section>`).join('')}`;
@@ -5779,41 +6079,53 @@ function migNames() {
 ACT.decideName = safe(async (e) => { const v = val(`nm-${e.dataset.i}`); const t = v === 'legacy_only' ? { type: 'legacy_only' } : v.startsWith('new:') ? { type: 'new_customer', name: v.slice(4) } : { type: 'customer', legacy_id: v.slice(5) }; await S.mc.decideName(e.dataset.key, t); toast('Decision saved'); });
 function migCat() {
   const cat = S.route.p.cat; const its = S.mc.items().filter((i) => i.category === cat);
-  return `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(CATEGORIES[cat])}</h1></header>${cat === 6 ? `${note('Dadai purchases and sales are both settled through Socovia, so this is on. If nothing is outstanding for Dadai purchases, confirm the balance as zero.')}${btn(S.mc.run().switches.dadai_purchase_leg ? 'Switch the purchase leg off' : 'Switch the purchase leg on', 'toggleDadai', {}, 'ghost')}` : ''}${its.map((i) => `<button class="item ${i.applies ? '' : 'off'}" data-act="go" data-tab="more" data-screen="mig_item" data-p='${JSON.stringify({ key: i.key })}'><div><b>${esc(i.label)}</b><small>${i.applies ? '' : 'Switched off'}${i.reconfirm ? ' · re-confirm needed' : ''}</small></div><div class="r">${i.applies ? chip(i.state) : ''}${i.state === 'confirmed' && i.unit !== 'register' ? m(i.amount) : ''}</div></button>`).join('')}`;
+  return `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(CATEGORIES[cat])}</h1></header>${nilBlock(its)}${cat === 6 ? `${note('Dadai purchases and sales are both settled through Socovia. If nothing is outstanding for Dadai purchases, confirm the balance as nil.')}${btn(S.mc.run().switches.dadai_purchase_leg ? 'Switch the purchase leg off' : 'Switch the purchase leg on', 'toggleDadai', {}, 'ghost')}` : ''}${its.map((i) => `<button class="item ${i.applies ? '' : 'off'}" data-act="go" data-tab="more" data-screen="mig_item" data-p='${JSON.stringify({ key: i.key })}'><div><b>${esc(i.label)}</b><small>${i.applies ? '' : 'Switched off'}${i.reconfirm ? ' · re-confirm needed' : ''}</small></div><div class="r">${i.applies ? chip(i.state) : ''}${i.state === 'confirmed' && i.unit !== 'register' ? m(i.amount) : ''}</div></button>`).join('')}`;
 }
+const nilBlock = (its) => { const el = its.filter((i) => S.mc.nilEligible(i)); if (el.length < 2) return ''; return card('Nothing outstanding?', `${note('Tick the items that really are nil. Cash, bank, Juice, stock, customers and suppliers are not offered here: they need a counted or stated figure.')}${el.map((i) => `<label class="check"><input type="checkbox" data-chg="nilTick" data-key="${esc(i.key)}" ${S.mig.nil && S.mig.nil[i.key] ? 'checked' : ''}> ${esc(i.label)}</label>`).join('')}${btn('Confirm the ticked items as nil', 'nilGo', {}, 'primary')}`); };
+ACT.nilTick = (el) => { S.mig.nil = { ...(S.mig.nil || {}), [el.dataset.key]: el.checked }; };
+ACT.nilGo = safe(async () => { const keys = Object.entries(S.mig.nil || {}).filter(([, v]) => v).map(([k]) => k); if (!keys.length) throw new Error('Tick at least one item.'); await S.mc.setNilMany(keys, { note: 'Confirmed nil by the owner' }); S.mig.nil = {}; toast(`${keys.length} item(s) confirmed as nil`); S.render(); });
 ACT.toggleDadai = safe(async () => { await S.mc.setSwitch('dadai_purchase_leg', !S.mc.run().switches.dadai_purchase_leg); await S.mc.buildItems(); S.render(); });
 const evidenceRows = (ev) => (ev ? Object.entries(ev).map(([k, v]) => (k === 'note' ? note(esc(v)) : row(esc(k.replace(/_/g, ' ')), typeof v === 'number' && /total|value|opening|credits|purchases/.test(k) ? m(v) : esc(Array.isArray(v) ? v.join(', ') : String(v))))).join('') : '');
 function migItem() {
   const it = S.mc.item(S.route.p.key); if (!it) return empty('Not found.'); const act = S.mc.run().status === 'activated'; const v = S.mc.versions(it.key);
   let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>${esc(it.label)}</h1><small>${it.account ? 'Account ' + esc(it.account) : 'Register only'} · ${chip(it.state)}</small></header>`;
-  out += card('What the old records show (evidence only)', evidenceRows(it.evidence) || note('Nothing.'));
+  out += `<details class="card"><summary>What the old records show</summary>${evidenceRows(it.evidence) || note('Nothing.')}</details>`;
   if (it.proposal) out += card('Proposed by the old-app formula', `${row('Proposed', `${m(it.proposal.amount)} ${it.proposal.side === 'C' ? '(credit)' : ''}`)}${note(esc(it.proposal.formula))}${!act ? btn('Accept this figure', 'acceptProposal', { key: it.key }, 'ghost') : ''}`);
-  if (it.reconfirm) out += note('This needs to be confirmed again (the date or the old data changed).', 'warn');
-  if (it.unit === 'register') { out += card('Kilograms held for the customer', `${note('Enter what is physically held, by cut. This is a register only: no value, no journal.')}<div id="lots">${(it.lots.length ? it.lots : [{ cut: '', grams: 0 }]).map((l, i) => `<div class="line"><input id="lc-${i}" placeholder="Cut" value="${esc(l.cut)}"><input id="lk-${i}" inputmode="decimal" placeholder="kg" value="${l.grams ? esc(kgText(l.grams).replace(' kg', '')) : ''}"></div>`).join('')}</div>${act ? note('After activation, correct held stock with a stock movement.') : `${sourceFields(it)}${btn('Confirm', 'saveItem', { key: it.key, mode: 'lots' }, 'primary')} ${btn('Nil on purpose', 'saveItem', { key: it.key, mode: 'zero' }, 'quiet')}`}`); }
-  else out += card(act ? 'Amend this figure' : 'Your confirmed figure', `${it.state !== 'missing' ? row('Now', `${m(it.amount)} ${it.side === 'C' ? '(credit)' : '(debit)'}`) : ''}<label>Amount<input id="amt" inputmode="decimal" value="${it.amount ? esc(rs(it.amount).replace('Rs ', '').replace(/,/g, '')) : ''}" placeholder="0.00"></label>${['cust', 'supp', 'azad', 'dadai', 'director', 'retained'].some((p) => it.key.startsWith(p)) ? `<label>Side<select id="side"><option value="${it.side === 'C' ? 'C' : 'D'}">${esc(it.side === 'C' ? 'Credit' : 'Debit')} (as now)</option><option value="${it.side === 'C' ? 'D' : 'C'}">${esc(it.side === 'C' ? 'Debit' : 'Credit')}</option></select></label>` : ''}${it.key === 'loan' ? `<label>Lender<input id="lender" value="${esc(it.lender || '')}"></label>` : ''}${act ? `<label>Reason<input id="reason" type="text"></label>${btn('Post the amendment', 'amendItem', { key: it.key }, 'primary')}` : `${sourceFields(it)}${btn('Confirm', 'saveItem', { key: it.key, mode: 'amount' }, 'primary')} ${btn('Nil on purpose', 'saveItem', { key: it.key, mode: 'zero' }, 'quiet')}`}`);
+  if (it.reconfirm) out += note(it.reconfirm_reason && it.reconfirm_reason.kind === 'proposal_changed' ? `Confirm again: the old records now give ${rs(it.reconfirm_reason.now.amount)}; you confirmed ${rs(it.reconfirm_reason.was.amount)}.` : 'Confirm again: the date or the old data changed.', 'warn');
+  if (it.unit === 'register') { out += card('Kilograms held for the customer', `${note('Enter what is physically held, by cut. This is a register only: no value, no journal.')}<div id="lots">${(it.lots.length ? it.lots : [{ cut: '', grams: 0 }]).map((l, i) => `<div class="line"><input id="lc-${i}" placeholder="Cut" value="${esc(l.cut)}"><input id="lk-${i}" inputmode="decimal" placeholder="kg" value="${l.grams ? esc(kgText(l.grams).replace(' kg', '')) : ''}"></div>`).join('')}</div>${act ? note('After activation, correct held stock with a stock movement.') : `${sourceFields(it)}<div class="btnrow">${btn('Confirm', 'saveItem', { key: it.key, mode: 'lots' }, 'primary')}${btn('Nil on purpose', 'saveItem', { key: it.key, mode: 'zero' }, 'quiet')}</div>`}`); }
+  else out += card(act ? 'Amend this figure' : 'Your confirmed figure', `${it.state !== 'missing' ? row('Now', `${m(it.amount)} ${it.side === 'C' ? '(credit)' : '(debit)'}`) : ''}<label>Amount<input id="amt" inputmode="decimal" value="${it.amount ? esc(rs(it.amount).replace('Rs ', '').replace(/,/g, '')) : ''}" placeholder="0.00"></label>${['cust', 'supp', 'azad', 'dadai', 'director', 'retained'].some((p) => it.key.startsWith(p)) ? `<label>Side<select id="side"><option value="${it.side === 'C' ? 'C' : 'D'}">${esc(it.side === 'C' ? 'Credit' : 'Debit')} (as now)</option><option value="${it.side === 'C' ? 'D' : 'C'}">${esc(it.side === 'C' ? 'Debit' : 'Credit')}</option></select></label>` : ''}${it.key === 'loan' ? `<label>Lender<input id="lender" value="${esc(it.lender || '')}"></label>` : ''}${act ? `<label>Reason<input id="reason" type="text"></label>${btn('Post the amendment', 'amendItem', { key: it.key }, 'primary')}` : `${sourceFields(it)}<div class="btnrow">${btn('Confirm', 'saveItem', { key: it.key, mode: 'amount' }, 'primary')}${btn('Nil', 'saveItem', { key: it.key, mode: 'zero' }, 'quiet')}</div>`}`);
   if (v.length) out += card('History', v.map((x) => row(`v${x.version} · ${esc(timeMU(x.at))}`, `${esc(x.state)} ${x.amount ? esc(rs(x.amount)) : ''}`)).join(''));
   return out;
 }
-const sourceFields = (it) => `<label>Where it comes from<select id="src">${Object.entries(SOURCES).filter(([k]) => k !== 'legacy_formula').map(([k, t]) => `<option value="${k}" ${it.source === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label><label>Evidence note<input id="enote" type="text" value="${esc(it.state !== 'missing' ? it.note : '')}" placeholder="e.g. counted by two people at closing"></label>`;
-ACT.acceptProposal = safe(async (e) => { await S.mc.setItem(e.dataset.key, { state: 'accept_proposal' }); toast('Accepted'); });
-ACT.saveItem = safe(async (e) => { const it = S.mc.item(e.dataset.key); const mode = e.dataset.mode; if (mode === 'zero') { await S.mc.setItem(it.key, { state: 'zero', note: val('enote') || 'Nil on purpose' }); toast('Marked nil'); return; }
-  if (mode === 'lots') { const lots = []; for (let i = 0; i < 6; i++) { const c = val(`lc-${i}`); const k = val(`lk-${i}`); if (c || k) { const g = parseKg(k); if (!g.ok) throw new Error('Enter kilograms such as 12 or 12.350'); lots.push({ cut: c, grams: g.grams }); } } await S.mc.setItem(it.key, { state: 'confirmed', source: val('src'), note: val('enote'), lots }); toast('Confirmed'); return; }
-  const a = parseMoney(val('amt')); if (!a.ok) throw new Error(a.error || 'Enter an amount, or choose Nil on purpose.'); await S.mc.setItem(it.key, { state: 'confirmed', amount: a.cents, side: (document.getElementById('side') || {}).value, source: val('src'), note: val('enote'), lender: val('lender') }); toast('Confirmed'); });
+const sourceFields = (it) => { const counted = [1, 2, 3, 8, 9].includes(it.category); const keys = Object.keys(SOURCES).filter((k) => k !== 'legacy_formula' && (!counted || ['counted', 'statement', 'owner'].includes(k))); const pre = it.source && keys.includes(it.source) ? it.source : (it.category === 2 ? 'statement' : counted ? 'counted' : keys[0]); return `<label>Where it comes from<select id="src">${keys.map((k) => `<option value="${k}" ${pre === k ? 'selected' : ''}>${esc(SOURCES[k])}</option>`).join('')}</select></label><label>Note <small>${it.proposal || it.reconfirm ? '(optional if your figure is the old-app figure; required if it is different)' : '(optional)'}</small><input id="enote" type="text" value="${esc(it.state !== 'missing' && !Object.values(AUTO).includes(it.note) ? it.note : '')}" placeholder="${it.proposal || it.reconfirm ? 'why it differs from the old records' : 'e.g. counted by two people'}"></label>`; };
+const AUTO = { counted: 'Counted by the owner', statement: 'Read from a statement', agreed: 'Agreed with the party', owner: 'Entered by the owner' };
+ACT.acceptProposal = safe(async (e) => { await S.mc.setItem(e.dataset.key, { state: 'accept_proposal' }); afterSave(e.dataset.key, 'Accepted'); });
+// After a figure is saved, go straight to the next one that still needs doing; when none is left, back to the list.
+function afterSave(key, text) { const nx = S.mc.nextOutstanding(key); if (S.mc.run().status === 'activated' || !nx) { toast(nx ? text : `${text}. Every item is done.`); S.back = []; S.route = { tab: 'more', screen: 'migration', p: {} }; S.render(); window.scrollTo(0, 0); return; } toast(`${text}. Next: ${nx.label}`); S.route = { tab: 'more', screen: 'mig_item', p: { key: nx.key } }; S.render(); window.scrollTo(0, 0); }
+ACT.saveItem = safe(async (e) => { const it = S.mc.item(e.dataset.key); const mode = e.dataset.mode; if (mode === 'zero') { await S.mc.setItem(it.key, { state: 'zero', note: val('enote') || 'Nil on purpose' }); return afterSave(it.key, 'Marked nil'); }
+  if (mode === 'lots') { const lots = []; for (let i = 0; i < 6; i++) { const c = val(`lc-${i}`); const k = val(`lk-${i}`); if (c || k) { const g = parseKg(k); if (!g.ok) throw new Error('Enter kilograms such as 12 or 12.350'); lots.push({ cut: c, grams: g.grams }); } } await S.mc.setItem(it.key, { state: 'confirmed', source: val('src'), note: val('enote'), lots }); return afterSave(it.key, 'Confirmed'); }
+  const a = parseMoney(val('amt')); if (!a.ok) throw new Error(a.error || 'Enter an amount, or choose Nil on purpose.'); await S.mc.setItem(it.key, { state: 'confirmed', amount: a.cents, side: (document.getElementById('side') || {}).value, source: val('src'), note: val('enote'), lender: val('lender') }); afterSave(it.key, 'Confirmed'); });
 ACT.amendItem = safe(async (e) => { const a = parseMoney(val('amt')); if (!a.ok && !a.empty) throw new Error(a.error); await S.mc.amend(e.dataset.key, { amount: a.ok ? a.cents : 0, side: (document.getElementById('side') || {}).value, reason: val('reason'), by: 'owner' }); toast('Amendment posted'); });
 
 // ---------- Backup and restore ----------
 function backup() {
-  const B = S.bk; const list = S.bm.list(); let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Backup and restore</h1></header>`;
-  out += note('Generated means the file was built. Export started means your phone was asked to keep it. Verified means you brought the file back here and every check passed.');
-  out += card('Make a backup', `${B.last ? `${row('File', esc(B.last.name))}${row('Status', `<b>${esc(statusWord(B.last.record.status))}</b>`)}${btn('Save the file', 'downloadBackup', {}, 'primary')}` : ''}${btn(B.last ? 'Make another' : 'Make a backup now', 'makeBackup', {}, B.last ? 'quiet' : 'primary')}${note('Then choose where to keep it (for example in the Files app). To check it, bring the file back below.')}`);
-  out += card('Check a backup file', `${B.verifyMsg ? note(esc(B.verifyMsg), B.verifyBad ? 'warn' : 'ok') : ''}<label class="btn ghost filebtn">Choose the file to check<input type="file" accept=".json,application/json" hidden data-chg="verifyBackup"></label>`);
+  const B = S.bk; const list = S.bm.list(); const cur = S.bm.currency(); let out = `<header class="top"><button class="back" data-act="back">‹ Back</button><h1>Backup and restore</h1></header>`;
+  const st = cur.state; const step = st === 'none' || st === 'outdated' ? 1 : st === 'save_it' ? 2 : st === 'check_it' ? 3 : 4; const chips = ['1 Make', '2 Save', '3 Check'].map((t, k) => `<span class="chip ${step > k + 1 ? 'confirmed' : step === k + 1 ? 'zero' : ''}">${t}${step > k + 1 ? ' ✓' : ''}</span>`).join(' ');
+  const n = cur.verified ? cur.verified.entries_since : cur.latest ? cur.latest.entries_since : 0; const have = B.last && cur.current && B.last.record.id === cur.current.id;
+  let body;
+  if (step === 4) body = `${B.verifyMsg ? note(esc(B.verifyMsg), B.verifyBad ? 'warn' : 'ok') : ''}<p class="ok">Your backup is up to date and checked.</p>${row('Made', esc(timeMU(cur.verified.exported_at)))}<details><summary>Make a new one anyway</summary>${btn('Make a backup', 'makeBackup', {}, 'quiet')}</details>`;
+  else if (step === 1) body = `${st === 'outdated' ? note(`Your last backup is out of date: ${esc(S.bm.describeOutdated(cur.verified || cur.latest))}`, 'warn') : note('No backup has been made yet.', 'warn')}${btn('Make a backup', 'makeBackup', {}, 'primary')}`;
+  else if (step === 2) body = have ? `${row('File', `<span class="docbox">${esc(B.last.name)}</span>`)}${btn('Save the file', 'downloadBackup', {}, 'primary')}${note('Choose where to keep it (for example the Files app). Then come back to check it.')}` : `${note('A backup was made but not saved. The file is not kept on the phone, so make it again.', 'warn')}${btn('Make the file again', 'makeBackup', {}, 'primary')}`;
+  else body = `${B.verifyMsg ? note(esc(B.verifyMsg), B.verifyBad ? 'warn' : 'ok') : ''}${note('Bring the saved file back here. The check confirms it is whole and matches this backup.')}<label class="btn primary filebtn">Choose the saved file to check<input type="file" accept=".json,application/json" hidden data-chg="verifyBackup"></label>${have ? `<details><summary>Save the file again</summary>${btn('Save the file', 'downloadBackup', {}, 'quiet')}</details>` : ''}`;
+  out += card(`Backup <span class="gstate">${chips}</span>`, body);
+  if (step !== 3) out += `<details class="card"><summary>Check a backup file</summary>${step !== 4 && B.verifyMsg ? note(esc(B.verifyMsg), B.verifyBad ? 'warn' : 'ok') : ''}<label class="btn ghost filebtn">Choose the file to check<input type="file" accept=".json,application/json" hidden data-chg="verifyBackup"></label></details>`;
   out += card('Restore from a backup', `${note('A restore builds a new copy of the data from the file and checks it first. Your current data is kept and you can go back with one tap.')}<label class="btn ghost filebtn">Choose a backup to restore<input type="file" accept=".json,application/json" hidden data-chg="stageRestore"></label>${B.stage ? stageView(B.stage) : ''}`);
   const reg = S.db.get('registry', 'active'); if (reg && reg.previous_ledger_db) out += card('Go back', `${note(`The previous data (${esc(reg.previous_ledger_db)}) is still on this phone.`)}${btn('Go back to the previous data', 'rollback', {}, 'ghost')}`);
   out += card('Backups made here', list.length ? list.map((b) => row(`${esc(timeMU(b.exported_at))} <small>${esc(b.name)}</small>`, esc(statusWord(b.status)))).join('') : empty('None yet.')); return out;
 }
 const statusWord = (s) => ({ generated: 'Generated', export_started: 'Export started', verified: 'Verified' }[s] || s);
-const stageView = (st) => !st.ok ? note(`This file cannot be used: ${esc(st.errors.join(' '))}`, 'warn') : `${row('Made', esc(timeMU(st.header.exported_at)))}${row('Entries in the file', esc(String(st.backup.journals)))}${row('Entries now', esc(String(st.current.journals)))}${st.older ? note('This backup holds less than what is on the phone now. Restoring it would take you back in time.', 'warn') : note('This backup is as complete as the current data.')}${st.requires_typed_choice ? `<input id="rtyped" type="text" autocapitalize="characters" placeholder="Type RESTORE OLDER">` : ''}${btn('Restore', 'doRestore', {}, 'primary')}`;
-ACT.makeBackup = safe(async () => { S.bk.last = await S.bm.generate(); S.render(); });
+const stageView = (st) => !st.ok ? note(`This file cannot be used: ${esc(st.errors.join(' '))}`, 'warn') : `${row('Made', esc(timeMU(st.header.exported_at)))}${row('Entries in the file', esc(String(st.backup.journals)))}${row('Entries now', esc(String(st.current.journals)))}${st.older ? note(`This backup holds less than what is on the phone now. Restoring it would take you back in time.${st.also_differs && st.also_differs.length ? ` It would also put back older ${esc(st.also_differs.join(', '))}.` : ''}`, 'warn') : note('This backup is as complete as the current data.')}${st.requires_typed_choice ? `<input id="rtyped" type="text" autocapitalize="characters" placeholder="Type RESTORE OLDER">` : ''}${btn('Restore', 'doRestore', {}, 'primary')}`;
+ACT.makeBackup = safe(async () => { S.bk.verifyMsg = ''; S.bk.verifyBad = false; S.bk.last = await S.bm.generate(); S.render(); });
 ACT.downloadBackup = safe(async () => { const b = S.bk.last; const blob = new Blob([b.text], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = b.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000); b.record = await S.bm.markExportStarted(b.record.id); S.render(); });
 ACT.verifyBackup = safe(async (input) => { const f = await readFile(input); if (!f) return; const r = await S.bm.verify(f.text); S.bk.verifyBad = r.status !== 'verified'; S.bk.verifyMsg = r.status === 'verified' ? 'Verified: the file is intact and matches the backup made here.' : r.status === 'not_recognised' ? r.message : `The file did not pass: ${r.errors.join(' ')}`; if (S.bk.last && r.status === 'verified') S.bk.last.record = S.bm.list().find((x) => x.id === S.bk.last.record.id) || S.bk.last.record; S.render(); });
 ACT.stageRestore = safe(async (input) => { const f = await readFile(input); if (!f) return; S.bk.stage = S.bm.stage(f.text); S.render(); });
@@ -5862,31 +6174,37 @@ __defs["app/lists.mjs"] = function (__exports) {
 // The owner's pick-lists and small settings, kept on the phone in the app database (so they are part of every backup): cuts by kind of meat,
 // stock items, which customers have meat held for them, and the business details printed on documents. Nothing here touches the ledger.
 const DEFAULTS = {
-  beefCuts: ['Rump', 'Sirloin', 'Ribeye', 'Fillet', 'Mince Beef', 'Chops', 'Short Ribs', 'Mix', '1/2 with offals', '1/2 no offals', 'Offals'],
+  beefCuts: ['Rump', 'Sirloin', 'Ribeye', 'Fillet', 'Mince Beef', 'Chops', 'Short Ribs', 'Mix', '1 full', '1/2 with offals', '1/2 no offals', 'Offals'],
   lambCuts: ['Mince Lamb', 'Lamb Leg', 'Lamb Chops'], chickenCuts: ['Chicken Fillet', 'Whole Chicken'], stockItems: ['Boneless', 'Bone-in', 'Rump/Sirloin', 'Ribeye'],
 };
+// The carcass purchase categories are part of the app, not something to set up: they are always on the beef list, whatever list was saved before, and cannot be taken off it.
+const STANDARD_BEEF = ['1 full', '1/2 with offals', '1/2 no offals', 'Offals'];
 const LIST_KINDS = { beef: 'beefCuts', lamb: 'lambCuts', chicken: 'chickenCuts', other: 'beefCuts' };
 const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
 class Lists {
   constructor(db) { this.db = db; }
-  get() { const r = this.db.get('settings', 'lists') || { value: {} }; const v = r.value || r; const out = {}; for (const k of Object.keys(DEFAULTS)) out[k] = Array.isArray(v[k]) && v[k].length ? v[k] : DEFAULTS[k].slice(); return out; }
+  get() { const r = this.db.get('settings', 'lists') || { value: {} }; const v = r.value || r; const out = {}; for (const k of Object.keys(DEFAULTS)) out[k] = Array.isArray(v[k]) && v[k].length ? v[k].slice() : DEFAULTS[k].slice(); for (const c of STANDARD_BEEF) if (!out.beefCuts.some((x) => x.toLowerCase() === c.toLowerCase())) out.beefCuts.push(c); return out; }
   cuts(category) { return this.get()[LIST_KINDS[category] || 'beefCuts']; }
   async add(listKey, name) {
     const n = clean(name); if (!n) return false; const cur = this.get(); if (!(listKey in DEFAULTS)) return false; if (cur[listKey].some((x) => x.toLowerCase() === n.toLowerCase())) return false;
     cur[listKey] = [...cur[listKey], n]; await this.db.commit([{ store: 'settings', key: 'lists', value: { value: cur } }]); return true;
   }
   // Taking a name off a pick-list only changes the list. Entries already saved keep the name they were saved with.
-  async remove(listKey, name) { const cur = this.get(); if (!(listKey in DEFAULTS)) return false; const next = cur[listKey].filter((x) => x !== name); if (next.length === cur[listKey].length || !next.length) return false; cur[listKey] = next; await this.db.commit([{ store: 'settings', key: 'lists', value: { value: cur } }]); return true; }
+  async remove(listKey, name) { if (listKey === 'beefCuts' && STANDARD_BEEF.some((c) => c.toLowerCase() === String(name).toLowerCase())) return false; const cur = this.get(); if (!(listKey in DEFAULTS)) return false; const next = cur[listKey].filter((x) => x !== name); if (next.length === cur[listKey].length || !next.length) return false; cur[listKey] = next; await this.db.commit([{ store: 'settings', key: 'lists', value: { value: cur } }]); return true; }
   // Customers who have meat held for them (dry-ageing). The owner turns this on for a customer; the weekly credit entry then offers "On stock".
   holders() { const r = this.db.get('settings', 'stock_holders'); return (r && r.value) || []; }
   holds(partyId) { return this.holders().includes(partyId); }
   async setHolder(partyId, on) { const cur = new Set(this.holders()); if (on) cur.add(partyId); else cur.delete(partyId); await this.db.commit([{ store: 'settings', key: 'stock_holders', value: { value: [...cur] } }]); }
+  // Offals credit notes that confirm an offals entitlement already taken into the supplier's account. The entitlement is the original; this is only its confirmation, so it never deducts again.
+  offalsConfirmed() { const r = this.db.get('settings', 'offals_confirmed'); return (r && r.value) || {}; }
+  async confirmOffals(entitlement, rec) { const cur = { ...this.offalsConfirmed() }; cur[entitlement] = rec; await this.db.commit([{ store: 'settings', key: 'offals_confirmed', value: { value: cur } }]); }
   // Business details for documents. They are typed on the phone and stay there: they are never part of the program files.
   business() { const r = this.db.get('settings', 'business'); return Object.assign({ name: '', company: '', address: '', phone: '', bank: '', brn: '', vat: '', terms_days: 7 }, (r && r.value) || {}); }
   async setBusiness(v) { const cur = this.business(); const next = { ...cur }; for (const k of Object.keys(cur)) if (v[k] !== undefined) next[k] = k === 'terms_days' ? Math.max(0, Math.min(365, Number(v[k]) || 0)) : clean(v[k]); await this.db.commit([{ store: 'settings', key: 'business', value: { value: next } }]); return next; }
 }
 
+__exports.STANDARD_BEEF = STANDARD_BEEF;
 __exports.LIST_KINDS = LIST_KINDS;
 __exports.Lists = Lists;
 };
@@ -5917,13 +6235,14 @@ function screen() {
   return ({ home, weekly, accounts, reports, more }[r.tab] || home)();
 }
 S.render = () => {
-  const app = el('app'); if (!app || !S.engine) return; const r = S.route; const hideDock = r.screen === 'chooser' || r.screen === 'form' || r.tab === 'weekly';
+  const app = el('app'); if (!app || !S.engine) return; const r = S.route; const topLevel = !r.screen && ['home', 'accounts', 'reports'].includes(r.tab);
   const banners = [`<div class="banner test">${esc(S.config.banner)}</div>`]; if (S.originCheck && S.originCheck.level === 'warn') banners.push(`<div class="banner warn">${esc(S.originCheck.message)}</div>`);
   if (!S.standalone && S.origin && !/^https?:\/\/(127\.0\.0\.1|localhost)/.test(S.origin)) banners.push('<div class="banner warn">You are in a browser tab. Open the app from the Home Screen icon so its data stays in one place.</div>');
   if (S.update) banners.push(`<div class="banner info">An update is available. <button class="linkbtn" data-act="applyUpdate">Update now</button></div>`);
   const active = document.activeElement; const keep = active && active.id ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
-  app.innerHTML = `${banners.join('')}<main class="screen">${screen()}</main>${hideDock ? '' : '<div class="dock"><button class="btn primary newtx" data-act="newTx">+ New transaction</button></div>'}<nav class="tabs">${TABS.map(([id, label, ic]) => `<button class="${S.route.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}"><span>${ic}</span>${label}</button>`).join('')}</nav><div id="toast" class="toast ${S.toast ? 'show ' + S.toast.kind : ''}" role="status">${S.toast ? esc(S.toast.text) : ''}</div>`;
+  app.innerHTML = `${banners.join('')}<main class="screen">${topLevel ? '<div class="topbar"><button class="btn primary small newtx" data-act="newTx">+ New transaction</button></div>' : ''}${screen()}</main><nav class="tabs">${TABS.map(([id, label, ic]) => `<button class="${S.route.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}"><span>${ic}</span>${label}</button>`).join('')}</nav><div id="toast" class="toast ${S.toast ? 'show ' + S.toast.kind : ''}" role="status">${S.toast ? esc(S.toast.text) : ''}</div>`;
   if (keep) { const n = document.getElementById(keep.id); if (n) { n.focus(); try { n.setSelectionRange(keep.start, keep.end); } catch { /* not a text field */ } } }
+  document.body.classList.toggle('typing', isField(document.activeElement));   // a screen redraw can remove the field that had the keyboard: the bottom bar must not stay hidden
 };
 ACT.tab = (e) => { S.back = []; S.route = { tab: e.dataset.tab, screen: null, p: {} }; S.render(); window.scrollTo(0, 0); };
 ACT.back = () => back();
@@ -5944,7 +6263,13 @@ async function boot() {
 }
 
 document.addEventListener('submit', (ev) => { ev.preventDefault(); });
-document.addEventListener('click', (ev) => { const t = ev.target.closest('[data-act]'); if (!t || t.classList.contains('disabled')) return; const h = ACT[t.dataset.act]; if (h) { ev.preventDefault(); h(t, ev); } });
+document.addEventListener('click', (ev) => { const t = ev.target.closest('[data-act]'); if (!t || t.classList.contains('disabled')) return; const h = ACT[t.dataset.act]; if (h) { ev.preventDefault(); const pend = S.flushGrid && !/^grid/.test(t.dataset.act) ? S.flushGrid() : null; if (pend && pend.then) { pend.then((go) => { if (go !== false) h(t, ev); }); return; } h(t, ev); } });
+// What was being typed is saved when the app goes to the background or closes.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.flushGrid) S.flushGrid(); }); window.addEventListener('pagehide', () => { if (S.flushGrid) S.flushGrid(); });
+// With the keyboard open the bottom bar steps aside, and the field being typed in is brought into view above the keyboard.
+let typingTimer = null; const isField = (n) => n && n.matches && n.matches('input:not([type=checkbox]):not([type=radio]),select,textarea');
+document.addEventListener('focusin', (ev) => { if (!isField(ev.target)) return; clearTimeout(typingTimer); document.body.classList.add('typing'); const t = ev.target; setTimeout(() => { try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* old browser */ } }, 320); });
+document.addEventListener('focusout', () => { clearTimeout(typingTimer); typingTimer = setTimeout(() => document.body.classList.remove('typing'), 350); });
 document.addEventListener('input', (ev) => { const t = ev.target; if (t.matches && t.matches('[data-f]') && t.tagName !== 'SELECT' && t.type !== 'checkbox') onFormInput(t); else if (t.dataset && t.dataset.in && ACT[t.dataset.in]) ACT[t.dataset.in](t); });
 document.addEventListener('change', (ev) => { const t = ev.target; if (t.matches && t.matches('[data-f]') && (t.tagName === 'SELECT' || t.type === 'checkbox' || t.type === 'date')) onFormInput(t); else if (t.dataset && t.dataset.chg && ACT[t.dataset.chg]) ACT[t.dataset.chg](t); });
 window.addEventListener('error', (e) => { try { toast(`Something went wrong: ${e.message}`, 'err'); } catch { /* shell not ready */ } });
