@@ -115,3 +115,70 @@ progress.migprog{display:block;width:100%;height:8px;margin:6px 0;border:0;borde
 details.card>summary{font-weight:700;color:var(--green)}
 .seg button{min-width:0;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(12px,3.9vw,16px)}
 .seg{max-width:100%}
+
+/* ---- 0.7.0: the PDF viewer, drawn above the app. It never replaces the screen below it. ---- */
+body.pv-open{overflow:hidden}
+#pdfview{position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;background:#4a4f4c;color:#fff}
+#pdfview .pv-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;background:#1f3d2c;flex:0 0 auto}
+#pdfview .pv-bar.top{padding-top:calc(8px + env(safe-area-inset-top))}
+#pdfview .pv-bar.bottom{padding-bottom:calc(8px + env(safe-area-inset-bottom));justify-content:space-between}
+#pdfview .pv-btn{min-height:46px;min-width:46px;padding:8px 14px;border-radius:12px;border:1px solid #6f8f7c;background:#2c5a41;color:#fff;font:inherit;font-weight:700}
+#pdfview .pv-btn.main{flex:1 1 0;background:#fff;color:#1f3d2c;border-color:#fff}
+#pdfview .pv-title{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;line-height:1.2}
+#pdfview .pv-title b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+#pdfview .pv-title small{color:#c8dccd;font-size:12px}
+#pdfview .pv-zoom{display:flex;gap:6px;flex:0 0 auto}
+#pdfview .pv-scroll{flex:1 1 auto;overflow:auto;-webkit-overflow-scrolling:touch;padding:8px;background:#e4e7e5;touch-action:pan-x pan-y pinch-zoom}
+#pdfview .pv-page{display:block;margin:0 auto 10px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+#pdfview .pv-wait{color:#333;text-align:center;padding:40px 10px}
+#pdfview .pv-msg{flex:0 0 auto;background:#fff8dc;color:#4a3b00;font-size:14px;padding:0 12px}
+#pdfview .pv-msg:not(:empty){padding:8px 12px;border-top:1px solid #e0cf8a}
+@media print{
+  body.pv-printing>*:not(#pdfview){display:none!important}
+  body.pv-printing{overflow:visible;background:#fff;padding:0}
+  body.pv-printing #pdfview{position:static;display:block;background:#fff}
+  body.pv-printing #pdfview .pv-bar,body.pv-printing #pdfview .pv-msg{display:none}
+  body.pv-printing #pdfview .pv-scroll{overflow:visible;padding:0;background:#fff}
+  body.pv-printing #pdfview .pv-page{width:100%!important;height:auto!important;margin:0;box-shadow:none;page-break-after:always;break-after:page}
+}
+.wrapname{overflow-wrap:anywhere;word-break:break-word}
+.pdfcard .btn{margin-top:8px}
+.warnbox{background:var(--amber);color:#5b4000;border:1px solid #e0cf8a;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:14px}.warnbox ul{margin:4px 0 0;padding-left:18px}
+.inl-status{font-size:14px;color:var(--muted);margin:2px 0 6px}
+
+/* 0.7.0: money accounts */
+button.tile { text-align: left; font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line, #d9ddd8); background: #fff; min-height: 64px; }
+.seg.wrap { flex-wrap: wrap; }
+.fund-list { margin-top: 8px; }
+.fund-row { border-top: 1px solid var(--line, #e3e6e1); }
+.fund-row > summary { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 2px; min-height: 48px; cursor: pointer; list-style: none; align-items: center; }
+.fund-row > summary::-webkit-details-marker { display: none; }
+.fund-row .fd { display: flex; flex-direction: column; min-width: 0; }
+.fund-row .fdesc { overflow-wrap: anywhere; color: #444; }
+.fund-row .fa { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.fund-row .fa.in { color: #1f6b3a; }
+.fund-row .fa.out { color: #8a2b2b; }
+.fund-row .fbal { grid-column: 2; text-align: right; color: #666; }
+.fund-row.future { background: #fffaf0; }
+.fund-row .fdet { padding: 4px 2px 10px; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+details.sale > summary { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 2px; min-height: 48px; cursor: pointer; list-style: none; border-top: 1px solid var(--line, #e3e6e1); }
+details.sale > summary::-webkit-details-marker { display: none; }
+details.sale > summary small.ok { color: #1f6b3a; } details.sale > summary small.warn { color: #8a5a00; }
+.chk { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; min-height: 44px; }
+.chk input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+
+.cutrow { padding: 10px 0; border-top: 1px solid var(--line, #e3e6e1); }
+.cutrow:first-of-type { border-top: 0; }
+.cuthead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.cuthead .held { font-size: 1.25em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cuthead .held small { font-size: .7em; font-weight: 400; color: #666; }
+.cutsub { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #555; font-size: .95em; }
+.cutrow.total { border-top: 2px solid #1f6b3a; }
+.parts { padding: 2px 0 4px 10px; border-left: 3px solid #cfe3d6; margin: 4px 0; }
+
+/* 0.7.0 (J-1): the Save bar sits where the form ends. Because the screen itself clips sideways overflow it is the scroll container for "sticky", so the old sticky bar was shifted UP by its bottom offset and covered the last field of a short form. It never stuck on long forms either. It is now an ordinary bar after the form. */
+.actions.sticky{position:static;background:none;padding-top:0}
+
+/* 0.7.1: the three weekly views: the labels wrap on a narrow phone instead of being cut short */
+.seg.three button{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.15;padding:6px 4px;font-size:clamp(12px,3.6vw,15px)}
